@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Omamagoto.Events;
@@ -40,6 +41,9 @@ namespace Omamagoto.Kitchen
         [SerializeField] float leafEndLength = 0.1f;
         [Tooltip("バラッと散る強さ（m/秒）")]
         [SerializeField] float scatterSpeed = 0.3f;
+        [Tooltip("切った直後、ピースどうしがぶつからない時間（秒）。この間に、それぞれが平らに倒れる")]
+        [SerializeField] float sliceFallSeconds = 0.8f;
+        const float GentleDepenetration = 0.05f; // 重なったピースを押し分ける速さの上限（m/秒）
 
         [Header("フライパンに入れるとき")]
         [Tooltip("ピースを 1 つずつ、この秒数ずつずらして飛ばす")]
@@ -232,6 +236,35 @@ namespace Omamagoto.Kitchen
                 Stagger(slice, i);
                 TipOver(slice, body);
                 AddSlice(slice);
+            }
+            StartCoroutine(FallWithoutTouching(new List<GameObject>(slices), sliceFallSeconds));
+        }
+
+        /// <summary>
+        /// 切った直後の少しの間だけ、ピースどうしをぶつからないようにする。
+        /// ぶつかると、倒れかけた輪切りがとなりに寄りかかって、トランプを並べたように立ったまま止まることがある（2026-11-30。
+        /// 物理のゆらぎで、毎回はならない）。それぞれがまな板の上に平らに倒れてから、ぶつかるのを戻す。
+        /// 戻したときに重なっているピースは、はじき飛ばさず、ゆっくり押し分ける
+        /// </summary>
+        IEnumerator FallWithoutTouching(List<GameObject> pieces, float seconds)
+        {
+            var colliders = pieces.Select(piece => piece.GetComponent<Collider>()).Where(c => c != null).ToList();
+            SetTouching(colliders, false);
+            yield return new WaitForSeconds(seconds);
+
+            colliders.RemoveAll(c => c == null); // リセットで消えたピース
+            foreach (var c in colliders)
+            {
+                if (c.attachedRigidbody != null) c.attachedRigidbody.maxDepenetrationVelocity = GentleDepenetration;
+            }
+            SetTouching(colliders, true);
+        }
+
+        static void SetTouching(List<Collider> colliders, bool touching)
+        {
+            for (int i = 0; i < colliders.Count; i++)
+            {
+                for (int j = i + 1; j < colliders.Count; j++) Physics.IgnoreCollision(colliders[i], colliders[j], !touching);
             }
         }
 

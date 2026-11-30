@@ -52,6 +52,31 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator モデルがあれば_それを出し_底がのる面にくる_寝かせる物は横に長い()
+        {
+            // 立った向きの細長い箱（横 4・高さ 20・奥行き 5 cm）を、にんじんのモデルの代わりにする
+            var model = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            model.transform.localScale = new Vector3(0.04f, 0.2f, 0.05f);
+            model.SetActive(false);
+            view.gameObject.SetActive(false);
+            TestFields.Set(view, "models", new[] { new StoveItemsView.ItemModel { item = "carrot", model = model, lieDown = true } });
+            view.gameObject.SetActive(true);
+
+            sender.Items("stove", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.1f });
+            yield return null;
+
+            Transform carrot = view.Visible("carrot")[0];
+            var renderers = carrot.GetComponentsInChildren<Renderer>(true);
+            Assert.AreEqual(1, renderers.Length, "仮の形ではなく、モデルが出ていない");
+            Bounds bounds = renderers[0].bounds;
+            Vector3 surface = KitchenLayout.StoveAreaToWorld(0.5f, 0.1f);
+            Assert.AreEqual(surface.y, bounds.min.y, 0.001f, "底がのる面にない");
+            Assert.AreEqual(0.2f, bounds.size.x, 0.001f, "横に寝ていない");
+            Assert.Less(Vector2.Distance(new Vector2(bounds.center.x, bounds.center.z), new Vector2(surface.x, surface.z)), 0.001f, "真ん中が届いた位置にない");
+            Object.Destroy(model);
+        }
+
+        [UnityTest]
         public IEnumerator コンロより手前なら_台の上に置かれる()
         {
             sender.Items("stove", new SeenItem { Item = "pepper", X = 0.5f, Y = 0f });

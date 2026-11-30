@@ -22,6 +22,7 @@ namespace Omamagoto.Testing
         ServerConnection connection;
         DemoPlayer demo;
         readonly Queue<string> recentEvents = new Queue<string>();
+        string lastLine;
         GUIStyle textStyle;
 
         void Awake()
@@ -47,7 +48,11 @@ namespace Omamagoto.Testing
             // 包丁の位置は 1 秒に 20 回も来るので、出さない（ほかのイベントが流れて見えなくなるため）
             if (e.Type == EventNames.Position && e.Item == "knife" && e.Visible == true) return;
 
-            recentEvents.Enqueue($"{e.Device} {e.Type} {Describe(e)}");
+            // 同じ行が続くとき（items はカメラやマウスのテストから 1 秒に何回も来る）は、1 行にまとめる
+            string line = $"{e.Device} {e.Type} {Describe(e)}";
+            if (line == lastLine) return;
+            lastLine = line;
+            recentEvents.Enqueue(line);
             while (recentEvents.Count > recentEventCount) recentEvents.Dequeue();
         }
 

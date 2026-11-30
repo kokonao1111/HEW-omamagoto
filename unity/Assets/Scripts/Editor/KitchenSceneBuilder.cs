@@ -1,6 +1,7 @@
 using Omamagoto.Events;
 using Omamagoto.Kitchen;
 using Omamagoto.Kitchen.Shapes;
+using Omamagoto.Testing;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -143,6 +144,40 @@ namespace Omamagoto.Editor
                 ("pepperMaterial", KitchenMaterials.GreenPepper),
                 ("broccoliMaterial", KitchenMaterials.Broccoli),
                 ("stemMaterial", KitchenMaterials.VegetableStem));
+
+            // 本番の野菜のモデル（丸ごと版）。長い野菜は寝かせる
+            var models = new (string item, string path, bool lieDown)[]
+            {
+                ("pepper", "green_pepper/whole_green_pepper", false),
+                ("broccoli", "broccoli/whole_broccoli", false),
+                ("onion", "onion/whole_onion", false),
+                ("carrot", "carrot/whole_carrot_aligned", true),
+                ("eggplant", "eggplant/whole_eggplant", true),
+                ("corn", "corn/whole_corn", true),
+                ("chili", "chili/whole_chili", true),
+                ("napa_cabbage", "napa_cabbage/whole_napa_cabbage", true),
+            };
+            var serialized = new SerializedObject(view);
+            var list = serialized.FindProperty("models");
+            list.arraySize = 0;
+            foreach (var (item, path, lieDown) in models)
+            {
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Art/Models/Food/{path}.glb");
+                if (model == null)
+                {
+                    Debug.LogWarning($"野菜のモデルがない：{path}.glb（仮の形で出す）");
+                    continue;
+                }
+                list.arraySize++;
+                var entry = list.GetArrayElementAtIndex(list.arraySize - 1);
+                entry.FindPropertyRelative("item").stringValue = item;
+                entry.FindPropertyRelative("model").objectReferenceValue = model;
+                entry.FindPropertyRelative("lieDown").boolValue = lieDown;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            // カメラなしで試す用：V キーで、マウスで野菜を動かす（items を送る）
+            if (router.GetComponent<VegetableTestSender>() == null) router.gameObject.AddComponent<VegetableTestSender>();
         }
 
         /// <summary>にんじん（仮。野菜はチームで作ったモデルに入れかえる予定）</summary>
