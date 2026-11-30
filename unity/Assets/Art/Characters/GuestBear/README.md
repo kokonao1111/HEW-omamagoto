@@ -19,6 +19,7 @@
 
 - 動きの FBX は「骨だけ（体なし）」。どれも同じ骨（Mixamo の 41 本）なので、Unity では `guest_bear_rigged.fbx` と同じ **Humanoid** にして使う
 - `guest_bear_rigged.fbx` は UV が元の模型と同じなので、`Textures/` の画像でマテリアルを作れば色が付く
+- **腕のめり込みを直した（2026-11-30）**：Mixamo の動きは細い体に合わせてあるので、ふっくらしたくまだと腕が体にめり込んだ。7 つとも、Mixamo の「Character Arm-Space（腕と体の間）」を 94 にして取り直した（ほかの設定はそのまま）
 - 作り方（2026-11-30）：軽くした glb を Blender で FBX にし（テクスチャなし。Mixamo は 10 MB まで）、Mixamo の自動リグで骨を入れ、動きを FBX Binary・30 fps・キーフレームを減らさずにダウンロードした
 - 座る動きは椅子なしで作られている（宙に座る）。Unity で椅子の高さに合わせる
 - Mixamo に「食べる」はない（2026-11-30 に検索して確認）。近いのは `anim_sit_drinking.fbx` の、座って口へ運ぶ所。フォークを持たせて手の位置を IK で直すと、食べる動きにできる。表情は Mixamo にないので Unity で作る
