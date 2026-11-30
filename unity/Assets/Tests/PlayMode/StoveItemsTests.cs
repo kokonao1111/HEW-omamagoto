@@ -75,11 +75,14 @@ namespace Omamagoto.Tests
             Assert.AreEqual(KitchenLayout.ToWorld(0, 0, KitchenLayout.StoveTopZ).y, pepper.position.y, 0.001f, "コンロの天板の上にない");
 
             sender.Items("stove", new SeenItem { Item = "pepper", X = panU, Y = centerV });
+            // フレームの数ではなく時間で待つ（フレームが速く回ると、30 フレームでも 0.04 秒しかたたず、上がりきらない）
             bool wentOverRim = false;
             float rim = KitchenLayout.ToWorld(0, 0, KitchenLayout.PanRimZ).y;
-            for (int i = 0; i < 30 && !wentOverRim; i++)
+            float waited = 0;
+            while (waited < 1f && !wentOverRim)
             {
                 wentOverRim = pepper.position.y > rim - 0.003f;
+                waited += Time.deltaTime;
                 yield return null;
             }
             Assert.IsTrue(wentOverRim, "フライパンのふちを越えていない（ふちをすりぬけている）");

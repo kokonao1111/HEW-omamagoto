@@ -24,10 +24,10 @@ namespace Omamagoto.Editor
         const string RootName = "Kitchen";
 
         /// <summary>
-        /// まな板とにんじんをかくす（2026-11-24 ユーザーの希望。カメラで見たピーマン・ブロッコリーをコンロで試している間）。
-        /// false にして作り直すと、また出る
+        /// にんじんをかくす（2026-11-24 ユーザーの希望。カメラで見たピーマン・ブロッコリーをコンロで試している間）。
+        /// まな板は 11-30 にまた出した（真ん中の、塩・こしょうの手前）。false にして作り直すと、にんじんも出る
         /// </summary>
-        const bool HideBoardAndCarrot = true;
+        const bool HideCarrot = true;
 
         /// <summary>名前で探して、かくす（消さないので、Hierarchy で ✓ を入れれば、すぐに出せる）</summary>
         static void HideObjects(Transform root, params string[] names)
@@ -68,7 +68,7 @@ namespace Omamagoto.Editor
             BuildKnife(items, router);
             BuildCarrot(items, router, pan);
             BuildStoveItems(items, router);
-            if (HideBoardAndCarrot) HideObjects(root, "CuttingBoard", "Carrot");
+            if (HideCarrot) HideObjects(root, "Carrot");
 
             KitchenLightingSetup.Apply();
 

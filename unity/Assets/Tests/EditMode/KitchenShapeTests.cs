@@ -115,10 +115,10 @@ namespace Omamagoto.Tests
         [Test]
         public void まな板の座標を_現実と同じ位置に直す()
         {
-            // まな板は左手前の角が (290, 10) mm、幅 300 mm・奥行き 220 mm・厚さ 20 mm（2026-11-24 の実物の台）
-            AssertNear(new Vector3(0.290f, 0.020f, 0.010f), KitchenLayout.BoardToWorld(0, 0));
-            AssertNear(new Vector3(0.590f, 0.020f, 0.230f), KitchenLayout.BoardToWorld(1, 1));
-            AssertNear(new Vector3(0.440f, 0.020f, 0.120f), KitchenLayout.BoardCenter);
+            // まな板は左手前の角が (320, 20) mm、幅 240 mm・奥行き 160 mm・厚さ 20 mm（2026-11-30）
+            AssertNear(new Vector3(0.320f, 0.020f, 0.020f), KitchenLayout.BoardToWorld(0, 0));
+            AssertNear(new Vector3(0.560f, 0.020f, 0.180f), KitchenLayout.BoardToWorld(1, 1));
+            AssertNear(new Vector3(0.440f, 0.020f, 0.100f), KitchenLayout.BoardCenter);
         }
 
         [Test]
