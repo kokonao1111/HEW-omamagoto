@@ -18,6 +18,9 @@ API キーはこのサーバーだけが持つ（ページに置くと誰でも�
   # 1 枚だけ作って、速さと仕上がりを確かめる（画面なしで。--image に皿の画像を渡す）
   OPENAI_API_KEY=sk-... .venv/bin/python screen/dish_server.py --test --image 皿.jpg
 
+  # おもちゃの皿の写真から「料理だけ・背景透明」の写真を作る試し（お客さんの画面の 3D の皿にのせる形）
+  OPENAI_API_KEY=sk-... .venv/bin/python screen/dish_server.py --test --image おもちゃ.jpg --transparent --quality low
+
 環境変数
   OPENAI_API_KEY        OpenAI の API キー
   OPENAI_IMAGE_MODEL    使うモデル（既定 gpt-image-2。使えないときは gpt-image-1）
@@ -104,23 +107,32 @@ def multipart(fields, files):
     return bytes(out), f"multipart/form-data; boundary={b}"
 
 
-def call_openai(prompt, image_url, key):
+def call_openai(prompt, image_url, key, opts=None):
+    """opts: size（"1536x1024" など）・quality（low / medium / high）・background（"transparent" で背景を透明に）"""
+    opts = opts or {}
     mime, b64 = split_data_url(image_url)
     img = base64.b64decode(b64)
     ext = "png" if "png" in mime else "jpg"
     fields = {
         "model": OPENAI_MODEL,
         "prompt": prompt,
-        "size": "1536x1024",            # 横長（画面の札に出す）
-        "quality": OPENAI_QUALITY,
+        "size": opts.get("size", "1536x1024"),   # 既定は横長（画面の札に出す）
+        "quality": opts.get("quality", OPENAI_QUALITY),
         "output_format": "jpeg",
         "output_compression": "85",
         "input_fidelity": "high",       # 元の画像（皿の形・ピースの置き方）をなるべく残す
         "n": "1",
     }
+    if opts.get("background") == "transparent":
+        # 料理だけを切り抜いた形で返してもらう（お客さんの画面の 3D の皿にのせる）。透明は PNG でしか持てない
+        fields.update(background="transparent", output_format="png")
+        fields.pop("output_compression")
     # モデルによって使えない項目があるので、断られたら減らしてやり直す（覚えておいて、次からは送らない）
+    # background は外すと透明にならないので、断られたらそのままエラーにする
     optional = ["input_fidelity", "output_compression", "output_format", "quality"]
     for k in list(dropped):
+        if k == "output_format" and fields.get("background") == "transparent":
+            continue
         fields.pop(k, None)
     while True:
         body, ctype = multipart(fields, [("image", f"plate.{ext}", mime, img)])
@@ -154,7 +166,7 @@ def call_openai(prompt, image_url, key):
 
 
 # ---------------- Google（Gemini の画像モデル） ----------------
-def call_gemini(prompt, image_url, key):
+def call_gemini(prompt, image_url, key, opts=None):   # opts は OpenAI だけが使う
     mime, b64 = split_data_url(image_url)
     body = {
         "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}]}],
@@ -262,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = image
             else:
                 fn, env, _ = PROVIDERS[self.provider]
-                out = fn(prompt, image, os.environ[env])
+                out = fn(prompt, image, os.environ[env], request_opts(req))
             save(out, prompt)
         except Exception as e:
             print(f"[{n}] 失敗（{time.time() - t0:.1f} 秒）: {e}", file=sys.stderr)
@@ -273,6 +285,27 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+
+def request_opts(req):
+    """画面から届いた JSON のうち、作り方の指定（background・size・quality）だけを取り出す"""
+    opts = {}
+    if req.get("background") == "transparent":
+        opts["background"] = "transparent"
+    if req.get("size") in ("1024x1024", "1536x1024", "1024x1536", "auto"):
+        opts["size"] = req["size"]
+    if req.get("quality") in ("low", "medium", "high"):
+        opts["quality"] = req["quality"]
+    return opts
+
+
+# おもちゃの皿の写真から、料理だけ・背景透明の写真を作る試しの指示（要件定義書 5.12）
+TOY_PROMPT = ("This photo shows a toy dish made of play-food on a toy plate, seen from above at an angle. "
+              "Create a realistic food photograph of the same food as if it were real cooked food: turn every toy piece into its "
+              "real counterpart (real vegetables with natural texture, moisture and cooking marks), keeping the same number of pieces, "
+              "the same shapes and the same arrangement. Do not add or remove anything. Ignore hands, utensils and the table. "
+              "Show only the food, without the plate, on a fully transparent background, viewed from the front at about 40 degrees "
+              "above, centered, with soft natural light. Doneness: perfectly sauteed in butter, glossy, golden edges. "
+              "Salt: lightly salted. Black pepper: a few specks. No text.")
 
 TEST_PROMPT = ("Turn this 3D toy render into a realistic food photograph of the same dish. Keep the same camera angle and framing, "
                "the same white round plate and the same carrot pieces with the same shapes, sizes and positions. "
@@ -287,6 +320,10 @@ def main():
     ap.add_argument("--mock", action="store_true", help="API を使わず、送られた画像をそのまま返す")
     ap.add_argument("--test", action="store_true", help="サーバーは立てず、--image の皿の画像で 1 枚だけ作る")
     ap.add_argument("--image", help="--test で使う皿の画像（jpg / png）")
+    ap.add_argument("--transparent", action="store_true", help="--test で、料理だけ・背景透明の写真を作る（おもちゃの写真用の指示を使う）")
+    ap.add_argument("--quality", choices=["low", "medium", "high"], help="--test の画質（速さを比べるとき）")
+    ap.add_argument("--size", choices=["1024x1024", "1536x1024", "1024x1536", "auto"], help="--test の大きさ")
+    ap.add_argument("--prompt-file", help="--test で、指示の文をこのファイルから読む（試行錯誤用）")
     a = ap.parse_args()
     fn, env, label = PROVIDERS[a.provider]
     if not a.mock and not os.environ.get(env):
@@ -298,11 +335,18 @@ def main():
         mime = "image/png" if a.image.lower().endswith(".png") else "image/jpeg"
         log = Path(__file__).resolve().parent / "dish_test.log"
         key = os.environ[env]
-        print(f"{label()} に送った。キーの頭 {key[:8]}…（1 分くらいかかることがある）", flush=True)
+        opts = {k: v for k, v in (("quality", a.quality), ("size", a.size)) if v}
+        if a.transparent:
+            opts["background"] = "transparent"
+        prompt = TOY_PROMPT if a.transparent else TEST_PROMPT
+        if a.prompt_file:
+            prompt = Path(a.prompt_file).read_text(encoding="utf-8").strip()
+        what = " ".join(f"{k}={v}" for k, v in opts.items()) or "いつもの設定"
+        print(f"{label()} に送った（{what}）。キーの頭 {key[:8]}…（1 分くらいかかることがある）", flush=True)
         t0 = time.time()
         try:
-            out = fn(TEST_PROMPT, f"data:{mime};base64," + base64.b64encode(data).decode(), key)
-            res = f"できた: {label()}: {time.time() - t0:.1f} 秒 → {save(out, TEST_PROMPT)}"
+            out = fn(prompt, f"data:{mime};base64," + base64.b64encode(data).decode(), key, opts)
+            res = f"できた: {label()} {what}: {time.time() - t0:.1f} 秒 → {save(out, prompt)}"
         except Exception as e:
             res = f"失敗（{time.time() - t0:.1f} 秒）: {e}"
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
