@@ -38,6 +38,7 @@
 | --- | --- |
 | Newtonsoft Json（`com.unity.nuget.newtonsoft-json`） | サーバーの JSON を読む。「届かなかった項目」と「0」を見分けられる |
 | glTFast（`com.unity.cloud.gltfast` 6.21.0） | GLB（glTF 2.0）の 3D モデルを読み込む。Unity 公式。`Assets/Art/Models/` に置いた `.glb` が、そのままメッシュとマテリアルになる |
+| Animation Rigging（`com.unity.animation.rigging` 1.4.1） | くまのお客さんが食べるとき、右手を皿 → 口に合わせる（Two Bone IK）。2026-11-30 に入れた |
 | MCP for Unity（`com.coplaydev.unity-mcp` v10.3.0） | Claude Code が Unity のエディターを操作するため。エディターの中だけで動き、ビルドした実行ファイルには入らない。使わない人は気にしなくてよい |
 
 ## 動かし方
@@ -63,6 +64,7 @@
 | S / P | 塩 / こしょうを振る（season。0.5 g ずつ） |
 | 0〜3 | 火の強さ（fire） |
 | Enter | 提供（serve。テスト用に 80 点） |
+| F5 / F6 / F7 | 提供して、お客さんの感想を試す（F5 = 92 点 good で喜ぶ・F6 = 60 点 bland で普通・F7 = 35 点 too_salty でしかめる） |
 | M | 電子レンジの扉を開ける / 閉める（door） |
 | V | 野菜のテストを始める / 終わる（カメラなしで試す用）。テスト中は、**マウスの左ドラッグで野菜を動かす**・右クリックで消す・N で次の種類をふやす（8 種類）。カメラと同じ items を送る |
 | B | まな板の上の野菜を、次の種類にかえる（C で切ると二つに割れる・A でフライパンへ） |
@@ -104,6 +106,17 @@ router.OnCut += e => Debug.Log($"ピースが {e.Count} 個になった");
 - 映り込み（Reflection Probe）は再生したときに 1 回写すので、再生していないときのシーンでは、ステンレスやガラスの映り込みが少し少ない
 - 素材（テクスチャ・HDRI）は CC0 か自作だけ。出どころは `Assets/CREDITS.md`。自作の画像の一部は `unity/tools/make_textures.py` で作る
 
+## お客さんの画面（縦のモニター）
+
+- まず「**Omamagoto → くまを準備する**」（くまの FBX を Humanoid にする・動きを切り出す・マテリアルと動きの切りかえ表を作る。`Assets/Art/Characters/GuestBear/Unity/` にできる）。そのあと「**Omamagoto → お客さんの画面を作り直す**」で、シーンの `Customer` を作り直してシーンを保存する
+- くまのお店は、キッチンと同じシーンの、うしろの方（z = −20 m）にある。`CustomerCamera` が 2 台目のモニター（Display 2）に映す。エディターでは、Game ビューの左上で **Display 2** を選び、大きさを **1080 × 1920（縦長）** にすると見られる
+- くまは椅子（座面 38 cm）に座り、テーブル（高さ 85 cm）の上に皿がのる。くまの動きは椅子なしで作られている（宙に座る）ので、くまを座面の高さに合わせて置いた
+- 流れ（`GuestBearView`）：待つ（座って待つ・ときどきそわそわ）→ `serve` で蓋をした料理がすべってくる → そわそわ待つ（料理の写真ができるまで。今は 3 秒の仮）→ 蓋が開く → 3 回、手を皿へのばして口へ運ぶ（IK）・料理が減る・もぐもぐ → 感想 → 待つ。`reset` で料理を下げる
+- 感想（`GuestReaction`）：`comment` で決める。good → 喜ぶ（85 点以上は拍手、ほかはグッド。ハートときらきら）、too_salty・burnt・undercooked など → しかめる（だめ出し。汗のしずく）、bland など → 普通（話す）。知らない comment は点数で決める。ふきだしに、ひとことと点数
+- 動きの直し（11-30）：手を下ろすのは「口へ運ぶ」を逆に流す。椅子なしの動きでおしりが浮かないように、Animator の 2 番目の層「Posture」で体・頭・足を座った姿勢へ引きもどす（動きごとに重さを変える）。フォークは皿の右に置いておき、食べるときだけ持つ。拍手は両手の IK で手を合わせる。食べるときはフォークの歯の先を料理・口に合わせる
+- 表情は Mixamo にない（くまの形に、口や目を動かすしくみもない）ので、**ふきだし（`SpeechBubble`）とエフェクト（`ReactionEffects`）**で出す（2026-11-30 にユーザーと決めた）
+- 料理は今は仮の山（だいだい色）。料理の写真ができたら、写真にかえる
+
 ## スクリプトの場所
 
 | ファイル | 役目 |
@@ -122,6 +135,13 @@ router.OnCut += e => Debug.Log($"ピースが {e.Count} 個になった");
 | `Assets/Scripts/Kitchen/PanView.cs` | フライパンと皿（ピースを受け取る・焼く・湯気・跳ねる・皿へ移す） |
 | `Assets/Scripts/Kitchen/GasBurnerView.cs` | ガスコンロの右のバーナー（炎・炎の光・つまみを回す） |
 | `Assets/Scripts/Kitchen/MicrowaveDoorView.cs` | 電子レンジの扉（door の角度まで開く・閉まる） |
+| `Assets/Scripts/Customer/GuestBearView.cs` | くまのお客さんの流れ（待つ → 料理が届く → 蓋が開く → 食べる（右手の IK）→ 感想）。serve・reset で動く |
+| `Assets/Scripts/Customer/GuestReaction.cs` | serve の comment と点数から、気持ち（喜ぶ・普通・しかめる）・ひとこと・動きを決める。動きの名前（`GuestMotions`）もここ |
+| `Assets/Scripts/Customer/SpeechBubble.cs` | くまの頭の横のふきだし（Windows の日本語フォントで文字を出す。画面の外に出ないように寄せる） |
+| `Assets/Scripts/Customer/ReactionEffects.cs` | ハート・汗のしずく・きらきらの粒 |
+| `Assets/Scripts/Customer/SecondDisplay.cs` | 2 台目のモニター（縦）を使えるようにする |
+| `Assets/Scripts/Editor/GuestBearSetup.cs` | メニュー「くまを準備する」。くまと動きを Humanoid に、動きの切り出し、マテリアル、動きの切りかえ表 |
+| `Assets/Scripts/Editor/CustomerSceneBuilder.cs` | メニュー「お客さんの画面を作り直す」。お店・椅子・テーブル・皿と蓋・くま（IK・フォーク）・光・カメラ・ふきだし |
 | `Assets/Scripts/Kitchen/BoardVegetableView.cs` | まな板の上の野菜（本番のモデル）。cut で二つに割れて切り口を上にして開く。add で半分がフライパン・皿へ飛ぶ。position の item でほかの野菜にかわる |
 | `Assets/Scripts/Kitchen/StoveItemsView.cs` | カメラで見た野菜（items）を、コンロのあたりに出す。本番の野菜のモデル（`Art/Models/Food` の丸ごと版 8 種類。長い野菜は寝かせる）を使う。モデルがない物は仮の形。フライパンに入ると底まで落ちる。フライパンのふちにかかる所に置くと、中に寄せるか外に出す（めりこまない） |
 | `Assets/Scripts/Kitchen/ShakerView.cs` | 塩・こしょうの入れ物（飛んでいって振る・粒） |
