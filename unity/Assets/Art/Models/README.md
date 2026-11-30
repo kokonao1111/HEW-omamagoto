@@ -14,6 +14,7 @@ Art/Models/
 
 - フォルダーは要るときに作る。上に当てはまらなければ、わかりやすい英語の名前のフォルダーを足してよい
 - くまのお客さん（`Art/Characters/GuestBear/guest_bear_meshy.glb`）は、このフォルダーができる前に `Art/Characters/` に入った。動かすかはチームで決める（それまではそのまま使ってよい）
+  - 2026-11-30 に軽くした：三角形 387 万 → 19 万、ファイル 122 MB → 10.4 MB（`gltf-transform` の weld → simplify `--ratio 0.05 --error 0.001` → meshopt。テクスチャはそのまま）。元と描き比べて、見た目がほぼ同じことを確かめた。読み込みには `com.unity.meshopt.decompress` が要る（野菜と同じ）。骨（リグ）はまだ入っていない
 - ファイル名は英語の小文字とアンダースコア（例：`carrot.glb`、`frying_pan.glb`）
 - 1 つのモデルは 1 つの `.glb` にする（テクスチャを中に入れた形）。`.gltf` と画像に分かれた形は使わない
 
