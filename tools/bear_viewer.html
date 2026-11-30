@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>くまの動き</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@700&family=BIZ+UDPGothic:wght@400;700&display=swap">
+<style>
+  :root {
+    color-scheme: light;
+    --ground: #f3efe8; --panel: #fffdf9; --chip: #f1ebe1; --ink: #2a211b; --muted: #6f6257; --line: #e2d8ca;
+    --accent: #b5562f; --accent-ink: #ffffff; --stage: #e9e2d6;
+    --font-display: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", sans-serif;
+    --font-body: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { color-scheme: dark; --ground: #1b1714; --panel: #24201c; --chip: #2e2823; --ink: #f1e9df; --muted: #b3a597; --line: #3a322b; --accent: #e07a4d; --accent-ink: #1b1209; --stage: #2a241f; }
+  }
+  :root[data-theme="dark"] { color-scheme: dark; --ground: #1b1714; --panel: #24201c; --chip: #2e2823; --ink: #f1e9df; --muted: #b3a597; --line: #3a322b; --accent: #e07a4d; --accent-ink: #1b1209; --stage: #2a241f; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.6 var(--font-body); }
+  .app { box-sizing: border-box; min-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px;
+         padding-inline: 16px; padding-block: calc(12px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .stage { position: relative; min-height: 70vh; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--stage); }
+  .stage canvas { display: block; width: 100%; height: 100%; position: absolute; inset: 0; touch-action: none; }
+  .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+  .panel { display: grid; gap: 14px; align-content: start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  h1 { margin: 0; font: 700 20px/1.3 var(--font-display); text-wrap: balance; }
+  .lead { margin: 0; font-size: 13px; color: var(--muted); }
+  h2 { margin: 0 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--muted); }
+  .clips { display: grid; gap: 6px; }
+  .clips button { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 8px; text-align: left; font: inherit;
+                  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+  .clips button .use { font-size: 11px; color: var(--muted); }
+  .clips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .clips button[aria-pressed="true"] .use { color: var(--accent-ink); opacity: .85; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  .ctl { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+  input[type=range] { width: 120px; accent-color: var(--accent); }
+  .note { margin: 0; font-size: 12px; color: var(--muted); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (max-width: 820px) { .app { grid-template-columns: 1fr; } .stage { min-height: 60vh; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="stage" aria-label="くまの 3D"><div class="loading" id="loading">くまを読み込んでいます…（25MB くらい）</div></section>
+  <aside class="panel">
+    <div>
+      <h1>くまのお客さんの動き</h1>
+      <p class="lead">Mixamo で骨を入れた、お客さんのくま（19万三角形・骨 41 本）。動きを押すと切り替わる。ドラッグで回す・ホイールで寄る。</p>
+    </div>
+    <div><h2>動き</h2><div class="clips" id="clips"></div></div>
+    <div class="row">
+      <button class="ctl" id="play" type="button">止める</button>
+      <label>速さ <input type="range" id="speed" min="0.25" max="2" step="0.25" value="1"> <span id="speedOut">1×</span></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="inplace" checked> その場で動かす</label>
+      <label><input type="checkbox" id="chair" checked> 椅子を出す</label>
+    </div>
+    <p class="note">「飲む」は元は、歩いてきて座り、缶を飲んで、立ち上がる動き。ここでは座っている間だけを流している。お客さんの画面では、口へ運ぶ所を「食べる」に使う予定。腕が体にめり込まないよう、Mixamo の「腕と体の間（Arm-Space）」を 94 にして取り直した。座る動きは椅子なしで作られているので、ここでは仮の椅子を置いている。表情はまだ付いていない。</p>
+  </aside>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const $ = (id) => document.getElementById(id);
+const CLIPS = [
+  { file: "guest_bear_rigged.fbx", key: "sit_idle", ja: "座って待つ", use: "待っている間" },
+  { file: "anim_sit_waiting.fbx", key: "sit_waiting", ja: "そわそわ待つ", use: "料理が来るまで" },
+  { file: "anim_sit_drinking.fbx", key: "sit_drinking", ja: "飲む（座っている所だけ）", use: "食べるの元", seatedOnly: true },
+  { file: "anim_sit_clap.fbx", key: "sit_clap", ja: "拍手", use: "おいしい" },
+  { file: "anim_sit_thumbsup.fbx", key: "sit_thumbsup", ja: "グッド", use: "おいしい" },
+  { file: "anim_sit_disapproval.fbx", key: "sit_disapproval", ja: "だめ出し", use: "しょっぱい・こげた" },
+  { file: "anim_sit_talking.fbx", key: "sit_talking", ja: "話す", use: "感想を言う" },
+];
+// ファイルの場所：
+//   公開したページ … bear/bear.gltf.json（くまと 7 つの動きを 1 つにまとめた glTF。FBX は公開できないため）と bear/Textures/
+//   リポジトリ … unity の中の FBX（リポジトリの直下で http サーバーを立てて tools/bear_viewer.html を開く）
+const REPO = "../unity/Assets/Art/Characters/GuestBear/";
+async function exists(url) {
+  try { return (await fetch(url, { method: "HEAD" })).ok; } catch (e) { return false; }
+}
+async function findBase() {
+  if (await exists("bear/bear.gltf.json")) return { base: "bear/", gltf: true };
+  return { base: REPO, gltf: false };
+}
+
+const stage = document.querySelector(".stage");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+stage.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const css = getComputedStyle(document.documentElement);
+scene.background = new THREE.Color(css.getPropertyValue("--stage").trim());
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(2, 4, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 64), new THREE.ShadowMaterial({ opacity: 0.18 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 100);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(h, 1);
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage);
+
+const loader = new FBXLoader();
+let bear, mixer, action, hips, chair, unit = 1;
+const clips = new Map();
+
+// 埋め込みの glTF（buffers が data: の JSON）を、GLB に組み直して読む。
+// 公開したページでは data: の URL を読めない決まりがあるので、データをこちらで取り出す
+async function loadEmbeddedGltf(url) {
+  const j = await (await fetch(url)).json();
+  const b64 = j.buffers[0].uri.split(",")[1];
+  const raw = atob(b64);
+  const bin = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  delete j.buffers[0].uri;
+  j.buffers[0].byteLength = bin.length;
+  const pad4 = (n) => (n + 3) & ~3;
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(j));
+  const jsonLen = pad4(jsonBytes.length), binLen = pad4(bin.length);
+  const glb = new Uint8Array(12 + 8 + jsonLen + 8 + binLen);
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.length, true);
+  dv.setUint32(12, jsonLen, true); dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20); glb.fill(0x20, 20 + jsonBytes.length, 20 + jsonLen);
+  const o = 20 + jsonLen;
+  dv.setUint32(o, binLen, true); dv.setUint32(o + 4, 0x004e4942, true);
+  glb.set(bin, o + 8);
+  return new Promise((ok, ng) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(glb.buffer, "", ok, ng));
+}
+
+// 座っている間だけを切り出す（「飲む」は、歩いてきて座り、飲んで、立ち上がる流れなので）。
+// 実際にくまを動かして腰の高さ（世界の上下）を測り、低い（いちばん低い所から、上下の幅の 35% まで）時間がいちばん長く続く所を使う
+function seatedPart(clip) {
+  const probe = mixer.clipAction(clip);
+  const was = action;
+  if (was) was.stop();
+  probe.reset().play();
+  const steps = 90, hs = [];
+  for (let i = 0; i <= steps; i++) {
+    probe.time = (clip.duration * i) / steps;
+    mixer.update(0);
+    bear.updateMatrixWorld(true);
+    hs.push(hips.getWorldPosition(new THREE.Vector3()).y);
+  }
+  probe.stop();
+  mixer.uncacheAction(clip);
+  const lo = Math.min(...hs), hi = Math.max(...hs), limit = lo + (hi - lo) * 0.35;
+  let best = [0, 0], from = -1;
+  hs.forEach((h, i) => {
+    if (h <= limit && from < 0) from = i;
+    if ((h > limit || i === hs.length - 1) && from >= 0) {
+      const to = h > limit ? i - 1 : i;
+      if (to - from > best[1] - best[0]) best = [from, to];
+      from = -1;
+    }
+  });
+  const t0 = (clip.duration * best[0]) / steps, t1 = (clip.duration * best[1]) / steps;
+  const c = clip.clone();
+  c.tracks.forEach((t) => t.trim(t0, t1).shift(-t0));
+  c.duration = t1 - t0;
+  return c;
+}
+
+// 「その場で」：腰（Hips）の前後・左右の動きを消して、上下だけ残す（「飲む」は歩いてくる所があるため）。
+// 位置は最後のコマ（座り終わった所）にそろえる
+function inPlace(clip) {
+  const c = clip.clone();
+  for (const t of c.tracks) {
+    if (!/Hips\.position$/.test(t.name)) continue;
+    const v = t.values, n = v.length;
+    const x = v[n - 3], z = v[n - 1];
+    for (let i = 0; i < n; i += 3) { v[i] = x; v[i + 2] = z; }
+  }
+  return c;
+}
+
+async function loadClip(base, item) {
+  if (!clips.has(item.key)) {
+    const obj = item.file === "guest_bear_rigged.fbx" ? bear : await loader.loadAsync(base + "Rigged/" + item.file);
+    clips.set(item.key, obj.animations[0]);
+  }
+  return clips.get(item.key);
+}
+
+async function play(base, item, btn) {
+  document.querySelectorAll("#clips button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+  const loaded = await loadClip(base, item);
+  const raw = item.seatedOnly ? seatedPart(loaded) : loaded;
+  const clip = $("inplace").checked ? inPlace(raw) : raw;
+  const next = mixer.clipAction(clip);
+  if (action && action !== next) action.stop();   // すぐ切り替える（足の高さを、新しい動きで測るため）
+  next.reset().play();
+  action = next;
+  $("play").textContent = "止める";
+  mixer.timeScale = +$("speed").value;
+  // 座っている形で測る（「飲む」は最初が歩く所なので、終わり近くのコマで測る）
+  next.time = clip.duration * 0.85;
+  placeChair();
+  next.time = 0;
+  mixer.update(0);
+}
+
+// 動いている形で測って、足の先が床に着く高さに下げ、腰の下に仮の椅子を置く（座る動きは椅子なしで作られている）
+let framed = false, frontYaw = null;
+function hipsYaw() {
+  const q = hips.getWorldQuaternion(new THREE.Quaternion());
+  const f = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+  return Math.atan2(f.x, f.z);
+}
+function placeChair() {
+  if (!chair || !hips) return;
+  // 向きと位置を一度もどしてから測る
+  bear.position.set(0, 0, 0);
+  bear.rotation.set(0, 0, 0);
+  mixer.update(0);
+  bear.updateMatrixWorld(true);
+  // 正面を向かせる：はじめの動き（座って待つ）の腰の向きを「正面」として、ほかの動きもそれにそろえる
+  const yaw = hipsYaw();
+  if (frontYaw === null) frontYaw = yaw;
+  bear.rotation.y = frontYaw - yaw;
+  bear.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(bear, true);
+  bear.position.y -= box.min.y;
+  // 腰が真ん中（椅子の上）に来るように、前後・左右も合わせる（「その場で」なら腰の前後・左右は動かない）
+  bear.updateMatrixWorld(true);
+  const c = hips.getWorldPosition(new THREE.Vector3());
+  bear.position.x -= c.x;
+  bear.position.z -= c.z;
+  bear.updateMatrixWorld(true);
+  if (!framed) {   // はじめの 1 回だけ、動いている形に合わせてカメラを置く
+    framed = true;
+    const s = box.getSize(new THREE.Vector3()), h = Math.max(s.y, s.x);
+    controls.target.set(0, s.y * 0.5, 0);
+    camera.position.set(h * 0.9, s.y * 0.5 + h * 0.35, h * 2.1);
+  }
+  const p = hips.getWorldPosition(new THREE.Vector3());
+  const seat = p.y - 0.11 * unit;
+  chair.scale.set(unit, Math.max(seat, 0.05 * unit), unit);
+  chair.position.set(p.x, 0, p.z - 0.03 * unit);
+  chair.visible = $("chair").checked;
+}
+
+async function main() {
+  const { base, gltf } = await findBase();
+  if (gltf) {
+    const g = await loadEmbeddedGltf(base + "bear.gltf.json");
+    bear = g.scene;
+    for (const a of g.animations) clips.set(a.name, a);
+    bear.animations = [clips.get("sit_idle")];
+  } else {
+    bear = await loader.loadAsync(base + "Rigged/guest_bear_rigged.fbx");
+  }
+  // 色：Textures/ の 3 枚（metallic_roughness は G = ざらつき・B = 金属。three.js の決まりと同じ）
+  const tl = new THREE.TextureLoader();
+  const [map, normalMap, mr] = await Promise.all(["basecolor", "normal", "metallic_roughness"].map((n) => tl.loadAsync(`${base}Textures/guest_bear_${n}.jpg`)));
+  map.colorSpace = THREE.SRGBColorSpace;
+  for (const t of [map, normalMap, mr]) t.flipY = !gltf;   // glTF は画像の上下の向きが FBX と逆
+  const mat = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: mr, metalnessMap: mr, roughness: 1, metalness: 1 });
+  bear.traverse((o) => {
+    if (o.isMesh) { o.material = mat; o.castShadow = true; o.receiveShadow = true; }
+    if (o.isBone && /Hips$/.test(o.name)) hips = o;
+  });
+  scene.add(bear);
+  // 大きさに合わせてカメラを置く
+  const box = new THREE.Box3().setFromObject(bear);
+  const size = box.getSize(new THREE.Vector3());
+  unit = size.y / 1.9;   // くまの背の高さ（模型では約 1.9）を基準にする
+  bear.position.y -= box.min.y;
+  const h = size.y;
+  controls.target.set(0, h * 0.4, 0);
+  camera.position.set(h * 0.9, h * 0.75, h * 1.6);
+  camera.near = h / 200; camera.far = h * 50; camera.updateProjectionMatrix();
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -h; sun.shadow.camera.right = sun.shadow.camera.top = h;
+  sun.position.set(h, h * 2, h * 1.5);
+  floor.scale.setScalar(h / 2);
+  chair = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1, 0.42).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: 0x8a5a3c, roughness: 0.7 }));
+  chair.castShadow = chair.receiveShadow = true;
+  scene.add(chair);
+  mixer = new THREE.AnimationMixer(bear);
+  resize();
+  $("loading").remove();
+
+  $("clips").innerHTML = "";
+  CLIPS.forEach((item, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = `<span></span><span class="use"></span>`;
+    b.children[0].textContent = item.ja;
+    b.children[1].textContent = item.use;
+    b.onclick = () => play(base, item, b);
+    $("clips").appendChild(b);
+    if (i === 0) play(base, item, b);
+  });
+  let last = null;
+  const reselect = () => { const b = document.querySelector('#clips button[aria-pressed="true"]'); if (b) b.click(); };
+  $("inplace").onchange = reselect;
+  $("chair").onchange = () => { chair.visible = $("chair").checked; };
+  $("speed").oninput = () => { mixer.timeScale = +$("speed").value; $("speedOut").textContent = $("speed").value + "×"; };
+  $("play").onclick = () => {
+    if (!action) return;
+    action.paused = !action.paused;
+    $("play").textContent = action.paused ? "動かす" : "止める";
+  };
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    mixer.update(clock.getDelta());
+    controls.update();
+    renderer.render(scene, camera);
+  });
+  window.__ready = true;
+}
+main().catch((e) => { const l = $("loading"); if (l) l.textContent = "読み込めませんでした：" + e.message; });
+</script>
+</body>
+</html>
