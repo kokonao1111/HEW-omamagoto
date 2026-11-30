@@ -21,17 +21,23 @@ namespace Omamagoto.Kitchen
         float arcHeight;
         float waitLeft;
         float progress;   // 0〜1
+        bool softLanding; // 着く瞬間に、上下の速さも 0 にする（積もった物の上にそっと置く）
         bool started;
         Action onLanded;
         Rigidbody body;
 
         /// <summary>飛ばす。同じ物がもう飛んでいたら、そちらは止めて、今の位置から飛び直す</summary>
         /// <param name="delay">飛び始めるまでの秒数（いくつかを順に飛ばすとき）</param>
+        /// <param name="softLanding">
+        /// true なら、着く瞬間に上下の速さも 0 になる山の形で飛ぶ（ふつうの山なりは、着く瞬間に下向きがいちばん速い）。
+        /// 皿の上に積もったピースを、上から来たピースが押しのけないようにするため
+        /// </param>
         public static Flight Begin(GameObject target, Vector3 position, Quaternion rotation, float seconds, float arcHeight,
-            float delay = 0, Action onLanded = null)
+            float delay = 0, Action onLanded = null, bool softLanding = false)
         {
             Stop(target);
             var flight = target.AddComponent<Flight>();
+            flight.softLanding = softLanding;
             flight.endPosition = position;
             flight.endRotation = rotation;
             flight.duration = Mathf.Max(0.01f, seconds);
@@ -82,10 +88,17 @@ namespace Omamagoto.Kitchen
             progress = Mathf.Min(1, progress + Time.deltaTime / duration);
             float eased = progress * progress * (3 - 2 * progress); // ゆっくり出て、ゆっくり着く
             Vector3 position = Vector3.Lerp(startPosition, endPosition, eased);
-            position += Vector3.up * Mathf.Sin(progress * Mathf.PI) * arcHeight;
+            position += Vector3.up * ArcHeightAt(progress) * arcHeight;
             transform.SetPositionAndRotation(position, Quaternion.Slerp(startRotation, endRotation, eased));
 
             if (progress >= 1) Land();
+        }
+
+        /// <summary>山の高さ（0〜1）。softLanding なら、飛び立つときと着くときに、上下の速さが 0 になる形（真ん中で 1）</summary>
+        float ArcHeightAt(float p)
+        {
+            if (softLanding) return 16 * p * p * (1 - p) * (1 - p);
+            return Mathf.Sin(p * Mathf.PI);
         }
 
         void Land()

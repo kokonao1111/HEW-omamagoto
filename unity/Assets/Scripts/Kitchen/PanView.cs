@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using Omamagoto.Events;
 using UnityEngine;
@@ -40,6 +41,16 @@ namespace Omamagoto.Kitchen
 
         const float PanFloorHeight = 0.003f;    // フライパンの底の、焼く面の高さ（m）
         const float PlateFloorHeight = 0.0046f; // 皿の、料理をのせる面の高さ（m）
+        const float PlateLayerHeight = 0.009f;  // 皿の上で、段を重ねるときの 1 段の高さ（m。輪切りの厚さくらい）
+        const float PlateDropHeight = 0.006f;   // 皿の置き場の、この高さからそっと落とす（m）
+        const float GoldenAngle = 2.39996f;     // 黄金角（ラジアン）。ひまわりの種のように、重ならずに広がる
+        const float GentleDepenetration = 0.05f; // めりこんだときに、はじき出す速さの上限（m/秒。初めは 10 で、はじき飛ばしてしまう）
+
+        [Header("皿の上の並べ方")]
+        [Tooltip("1 段に並べる数")]
+        [SerializeField] int platePerLayer = 10;
+        [Tooltip("ピースを並べる円の半径（m）")]
+        [SerializeField] float plateLayoutRadius = 0.045f;
         const float DropHeight = 0.02f;         // この高さまで飛ばして、そこから落とす
 
         readonly List<CookablePiece> inPan = new List<CookablePiece>();
@@ -101,19 +112,27 @@ namespace Omamagoto.Kitchen
             });
         }
 
-        /// <summary>ピースを、皿の上へ飛ばしてのせる</summary>
-        public void PutOnPlate(GameObject piece, float delay = 0)
+        /// <summary>
+        /// ピースを、皿の上へ飛ばしてのせる。slot は何番目か（0 から）。重ならないように、決まった場所に置く。
+        /// slot が負なら、皿の真ん中のあたりのどこか（ばらばら）
+        /// </summary>
+        public void PutOnPlate(GameObject piece, float delay = 0, int slot = -1)
         {
             var cookable = piece.GetComponent<CookablePiece>();
             if (cookable != null) inPan.Remove(cookable);
-            Vector3 spot = RandomSpot(KitchenLayout.PlateCenter + Vector3.up * PlateFloorHeight, plateSpotRadius);
-            // 皿が遠いほど、ゆっくり高く飛ばす（2026-11-24 に実物の台に合わせて、皿がフライパンから約 65 cm はなれた）
+            Vector3 spot = slot >= 0
+                ? PlateSlot(slot)
+                : RandomSpot(KitchenLayout.PlateCenter + Vector3.up * PlateFloorHeight, plateSpotRadius);
+            // 皿が遠いほど、ゆっくり高く飛ばす（2026-11-24 に実物の台に合わせて、皿がフライパンから約 65 cm はなれた）。
+            // 最後はゆっくり真上から下ろす（softLanding）。速いまま着くと、先にのっているピースを押しのけてしまう
             float distance = Vector3.Distance(piece.transform.position, spot);
             float seconds = 0.4f + distance * 0.8f, arcHeight = 0.08f + distance * 0.25f;
-            Flight.Begin(piece, spot, RandomYaw(piece.transform.rotation), seconds: seconds, arcHeight: arcHeight, delay: delay, onLanded: () =>
-            {
-                if (cookable != null && !onPlate.Contains(cookable)) onPlate.Add(cookable);
-            });
+            Flight.Begin(piece, spot, RandomYaw(piece.transform.rotation), seconds: seconds, arcHeight: arcHeight, delay: delay,
+                softLanding: true, onLanded: () =>
+                {
+                    if (cookable != null && !onPlate.Contains(cookable)) onPlate.Add(cookable);
+                    SettleOnPlate(piece);
+                });
         }
 
         void HandleServe(ScreenEvent e)
@@ -121,8 +140,48 @@ namespace Omamagoto.Kitchen
             var pieces = new List<CookablePiece>(inPan);
             for (int i = 0; i < pieces.Count; i++)
             {
-                if (pieces[i] != null) PutOnPlate(pieces[i].gameObject, i * 0.08f);
+                if (pieces[i] != null) PutOnPlate(pieces[i].gameObject, i * 0.08f, slot: i);
             }
+        }
+
+        /// <summary>
+        /// 皿の上の、slot 番目の置き場（少し上から落とす位置）。ひまわりの種の並び（黄金角）で、重ならないように円の中に広げる。
+        /// 1 段に platePerLayer 個まで。それより多ければ、上の段に積む
+        /// </summary>
+        Vector3 PlateSlot(int slot)
+        {
+            int layer = slot / platePerLayer, index = slot % platePerLayer;
+            float radius = plateLayoutRadius * Mathf.Sqrt((index + 0.5f) / platePerLayer);
+            float angle = index * GoldenAngle + layer * 0.5f; // 上の段は、少し回して下の段のすき間にのせる
+            Vector3 offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
+            float height = PlateFloorHeight + layer * PlateLayerHeight + PlateDropHeight;
+            return KitchenLayout.PlateCenter + offset + Vector3.up * height;
+        }
+
+        /// <summary>
+        /// 皿に着いたピースを、落ち着かせる：ほかのピースとめりこんでも、強くはじき出さないようにし、
+        /// 止まったら固定する（あとから来たピースに押されて、皿から落ちないように）
+        /// </summary>
+        void SettleOnPlate(GameObject piece)
+        {
+            var body = piece.GetComponent<Rigidbody>();
+            if (body == null) return;
+            body.maxDepenetrationVelocity = GentleDepenetration;
+            StartCoroutine(FreezeWhenStill(body));
+        }
+
+        IEnumerator FreezeWhenStill(Rigidbody body)
+        {
+            float stillFor = 0, waited = 0;
+            while (body != null && !body.isKinematic && waited < 2f)
+            {
+                bool still = body.linearVelocity.magnitude < 0.01f && body.angularVelocity.magnitude < 0.5f;
+                stillFor = still ? stillFor + Time.deltaTime : 0;
+                if (stillFor > 0.15f) break;
+                waited += Time.deltaTime;
+                yield return null;
+            }
+            if (body != null && !Flight.IsFlying(body.gameObject)) body.isKinematic = true; // 止まったので固定する
         }
 
         void HandleReset(ScreenEvent e)

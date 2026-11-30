@@ -70,7 +70,7 @@
 
 ### 0.5 次にやること（ユーザーに聞いてから）
 
-0. （2026-11-24）Unity のキッチンを**実物の台（横 900 × 奥行き 340 mm、コンロ 1 口）**に合わせた。カメラ 2 で見たピーマン・ブロッコリーが Unity のコンロに出る（`camera/veg_watch.py`・`StoveItemsView`・仮のイベント `items`）。扉は黒いテープで見る（`door_watch.py --tape`）。起動したら自動で位置を合わせる。残り：皿のテストがときどき失敗する（作業記録の 11-24）
+0. （2026-11-24）Unity のキッチンを**実物の台（横 900 × 奥行き 340 mm、コンロ 1 口）**に合わせた。カメラ 2 で見たピーマン・ブロッコリーが Unity のコンロに出る（`camera/veg_watch.py`・`StoveItemsView`・仮のイベント `items`）。扉は黒いテープで見る（`door_watch.py --tape`）。起動したら自動で位置を合わせる。皿のテストがときどき失敗するのは 11-30 に直した（20 回くり返して通る）
    （2026-11-17）電子レンジ：カメラで扉の角度を見て、Unity の扉も同じだけ開くところまでできた（`camera/door_watch.py`・`MicrowaveDoorView`。イベント `door` は仮で、要件定義書 6.4 にはまだない）。次は「にんじんを電子レンジに入れた」を本物で試して、Unity の演出を作る。Claude Code から Unity を操作できる（UnityMCP）。くわしくは作業記録の 11-17
 1. 天板・まな板・皿などを、写真から作った CC0 の素材でリアルにする（続き）
 2. 5.5 お客さんの画面
@@ -84,6 +84,7 @@
 - 光る物は URP の **Unlit** で作る（Lit の Emission は、読み込み直すと消える）
 - 穴の細かい模様を切り抜き（Cutout）で作ると、しま模様（モアレ）が出る → 半透明＋ミップマップ（電子レンジの網）
 - Test Runner で PlayMode のテストを流すと、Project Settings の Enter Play Mode Options が変わることがある。流したあとに戻す（オフ）。`Run In Background` はオンのまま
+- **`git pull` するときは Unity を閉じる**（開いたままだと、先に届いた `.meta` を Unity が消すことがある。消えたら `git checkout -- <ファイル>` で戻す）
 - 写真の素材のざらつきの画像は、`unity/tools/rough_to_mask.py` で Unity の mask にする。炎・湯気・網目などの自作の画像は `unity/tools/make_textures.py`
 - 素材を足したら、`unity/Assets/CREDITS.md` に出どころを書く（CC0 か自作だけ）
 - 外から持ってきた 3D モデル（GLB）は `unity/Assets/Art/Models/` に置く。glTFast（`com.unity.cloud.gltfast` 6.21.0）が読み込む。置き方と決まりは `unity/Assets/Art/Models/README.md`
