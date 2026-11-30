@@ -91,6 +91,12 @@ namespace Omamagoto.Testing
             Send(new ScreenEvent { Type = EventNames.Position, Item = "carrot", X = x, Y = y, Rotation = rotation, Visible = true });
         }
 
+        /// <summary>まな板の上の野菜（item）の位置（まな板の範囲で 0〜1）と向き（度）</summary>
+        public void VegetablePosition(string item, float x, float y, float rotation)
+        {
+            Send(new ScreenEvent { Type = EventNames.Position, Item = item, X = x, Y = y, Rotation = rotation, Visible = true });
+        }
+
         public void CarrotHidden()
         {
             Send(new ScreenEvent { Type = EventNames.Position, Item = "carrot", Visible = false });

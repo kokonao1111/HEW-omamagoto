@@ -100,12 +100,21 @@ namespace Omamagoto.Kitchen
 
         // ---------------- ピースを受け取る・移す ----------------
 
-        /// <summary>ピースを、フライパンの中へ飛ばして入れる。delay 秒待ってから飛ぶ</summary>
-        public void Receive(GameObject piece, float delay = 0)
+        /// <summary>
+        /// ピースを、フライパンの中へ飛ばして入れる。delay 秒待ってから飛ぶ。
+        /// offset を渡すと、フライパンの真ん中からその分ずらした所（上から見て。x は右、y は奥、m）に入れる（大きな物どうしが重ならないように）。
+        /// 渡さなければ、真ん中のあたりのどこか
+        /// </summary>
+        public void Receive(GameObject piece, float delay = 0, Vector2? offset = null)
         {
             var cookable = piece.GetComponent<CookablePiece>();
-            Vector3 spot = RandomSpot(transform.position + Vector3.up * PanFloorHeight, panSpotRadius);
-            Flight.Begin(piece, spot, RandomYaw(piece.transform.rotation), seconds: 0.7f, arcHeight: 0.12f, delay: delay, onLanded: () =>
+            Vector3 floor = transform.position + Vector3.up * PanFloorHeight;
+            Vector3 spot = offset == null
+                ? RandomSpot(floor, panSpotRadius)
+                : floor + new Vector3(offset.Value.x, DropHeight, offset.Value.y);
+            // 場所を決めたときは、向きもそのまま（回すと、となりと重なることがある）
+            Quaternion rotation = offset == null ? RandomYaw(piece.transform.rotation) : piece.transform.rotation;
+            Flight.Begin(piece, spot, rotation, seconds: 0.7f, arcHeight: 0.12f, delay: delay, onLanded: () =>
             {
                 if (cookable != null) inPan.Add(cookable);
                 if (Heat > 0.3f) steam.Emit(Mathf.RoundToInt(4 + Heat * 2)); // ジュッ
