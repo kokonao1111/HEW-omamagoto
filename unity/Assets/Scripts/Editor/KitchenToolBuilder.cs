@@ -80,14 +80,14 @@ namespace Omamagoto.Editor
         }
 
         /// <summary>
-        /// 塩とこしょうのガラスの入れ物（中身が見える）。ふたはステンレス。木のトレイにのせる。
+        /// 塩とこしょうのガラスの入れ物（中身が見える）。ふたはステンレス。台の上にじかに置く
+        /// （2026-11-30：下の木のトレイは、いらないので外した）。
         /// 入れ物は再生中に動く（ShakerView）ので、底の真ん中を原点にした入れ物にまとめ、動かない印（static）を外す
         /// </summary>
         static void BuildShakers(Transform parent, out Transform salt, out Transform pepper)
         {
             float x = KitchenLayout.SpiceX, y = KitchenLayout.SpiceY;
-            float w = KitchenLayout.SpiceWidth, d = KitchenLayout.SpiceDepth;
-            RoundedBox(parent, "SpiceTray", new Vector3(x + w / 2, y + d / 2, 6), new Vector3(w, d, 12), 4, KitchenMaterials.BoardOak);
+            float d = KitchenLayout.SpiceDepth;
 
             var glassParts = new[]
             {
@@ -111,7 +111,7 @@ namespace Omamagoto.Editor
             foreach (bool isSalt in new[] { true, false })
             {
                 string label = isSalt ? "Salt" : "Pepper";
-                var position = new Vector3(x + (isSalt ? 45 : 135), y + d / 2, 12);
+                var position = new Vector3(x + (isSalt ? 45 : 135), y + d / 2, 0);
                 var shaker = Group(parent, $"{label}Shaker");
                 shaker.position = KitchenLayout.ToWorld(position.x, position.y, position.z);
 

@@ -24,7 +24,8 @@ namespace Omamagoto.Kitchen
         public const float PlyThickness = 15; // T：合板の厚さ
 
         // ---- まな板（おもちゃ。真ん中の手前。電子レンジとコンロの間 240〜640 mm の真ん中に置く） ----
-        public const float BoardX = 290, BoardY = 10, BoardWidth = 300, BoardDepth = 220, BoardThickness = 20;
+        // 2026-11-30：大きすぎたので 300 × 220 → 240 × 160 にした（仮。本物のおもちゃの大きさがわかったら直す）
+        public const float BoardX = 320, BoardY = 20, BoardWidth = 240, BoardDepth = 160, BoardThickness = 20;
 
         // ---- 皿を置く所（電子レンジの手前） ----
         public const float PlateX = 40, PlateY = 5, PlateWidth = 160, PlateDepth = 160;

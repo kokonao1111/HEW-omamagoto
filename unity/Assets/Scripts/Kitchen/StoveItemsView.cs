@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Omamagoto.Events;
 using UnityEngine;
@@ -11,13 +12,26 @@ namespace Omamagoto.Kitchen
     /// - しばらく items が届かなければ、全部かくす（カメラが止まったとき）
     /// - reset：全部かくす
     ///
-    /// 形は、本番の 3D モデルができるまでの仮（丸と円柱を組み合わせただけ）。
+    /// 形は、models に本番の 3D モデル（GLB）があればそれを使う（2026-11-30。Art/Models/Food の丸ごと版）。
+    /// ないときは仮の形（丸と円柱を組み合わせただけ）。
     /// </summary>
     public class StoveItemsView : MonoBehaviour
     {
         const string Zone = "stove";
 
+        /// <summary>物の名前（items の item）と、出す 3D モデル</summary>
+        [Serializable]
+        public struct ItemModel
+        {
+            public string item;
+            public GameObject model;
+            [Tooltip("横に寝かせる（にんじん・なすなど、長い野菜。モデルは立った向きで入っている）")]
+            public bool lieDown;
+        }
+
         [SerializeField] EventRouter router;
+        [Tooltip("物の名前ごとの 3D モデル（現実の大きさ・底の真ん中が原点）。ない物は仮の形で出す")]
+        [SerializeField] ItemModel[] models = new ItemModel[0];
         [SerializeField] Material pepperMaterial;
         [SerializeField] Material broccoliMaterial;
         [SerializeField] Material stemMaterial;
@@ -207,6 +221,12 @@ namespace Omamagoto.Kitchen
         {
             var root = new GameObject(kind).transform;
             root.SetParent(transform, false);
+            if (TryCreateModel(kind, root))
+            {
+                root.gameObject.SetActive(false);
+                return root;
+            }
+
             root.localScale = Vector3.one * itemScale;
             switch (kind)
             {
@@ -216,6 +236,37 @@ namespace Omamagoto.Kitchen
             }
             root.gameObject.SetActive(false);
             return root;
+        }
+
+        /// <summary>
+        /// 本番の 3D モデルを、root の下に出す。寝かせる物は横に倒し、どちらの向きでも、
+        /// 形の底の真ん中が root の位置（＝のる面）にくるようにずらす
+        /// </summary>
+        bool TryCreateModel(string kind, Transform root)
+        {
+            foreach (var entry in models)
+            {
+                if (entry.item != kind || entry.model == null) continue;
+
+                var model = Instantiate(entry.model, root, false).transform;
+                model.name = entry.model.name;
+                model.gameObject.SetActive(true); // 元がかくれていても出す（出す・かくすは root でする）
+                // 寝かせる：上（+Y）を右（+X）へ倒す。上から見ると左右に長くなる
+                if (entry.lieDown) model.localRotation = Quaternion.Euler(0, 0, -90) * model.localRotation;
+                foreach (var body in model.GetComponentsInChildren<Rigidbody>()) Destroy(body);
+                foreach (var hit in model.GetComponentsInChildren<Collider>()) Destroy(hit); // 物理にはまざらない
+
+                var renderers = model.GetComponentsInChildren<Renderer>();
+                if (renderers.Length > 0)
+                {
+                    Bounds bounds = renderers[0].bounds;
+                    foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+                    Vector3 bottomCenter = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+                    model.position += root.position - bottomCenter;
+                }
+                return true;
+            }
+            return false;
         }
 
         /// <summary>ピーマン：少しつぶれた緑の玉に、上に短いへた（直径 7 cm くらい）</summary>
@@ -248,7 +299,7 @@ namespace Omamagoto.Kitchen
         static void Part(Transform root, PrimitiveType type, Vector3 localPosition, Vector3 size, Material material)
         {
             var part = GameObject.CreatePrimitive(type);
-            Object.Destroy(part.GetComponent<Collider>()); // 物理にはまざらない（にんじんのピースなどを押さない）
+            Destroy(part.GetComponent<Collider>()); // 物理にはまざらない（にんじんのピースなどを押さない）
             part.transform.SetParent(root, false);
             part.transform.localPosition = localPosition;
             part.transform.localScale = size;

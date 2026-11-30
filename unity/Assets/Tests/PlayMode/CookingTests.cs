@@ -194,7 +194,7 @@ namespace Omamagoto.Tests
             yield return Wait.RealSeconds(1f);
             foreach (var piece in pan.OnPlate)
             {
-                Assert.Less(HorizontalDistance(piece.transform.position, KitchenLayout.PlateCenter), 0.08f, $"{piece.name} が皿の外にある");
+                Assert.Less(HorizontalDistance(piece.transform.position, KitchenLayout.PlateCenter), 0.08f, $"{piece.name} が皿の外にある（{piece.transform.position:F3}）");
             }
         }
 

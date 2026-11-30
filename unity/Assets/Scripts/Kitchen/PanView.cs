@@ -127,7 +127,7 @@ namespace Omamagoto.Kitchen
             // 最後はゆっくり真上から下ろす（softLanding）。速いまま着くと、先にのっているピースを押しのけてしまう
             float distance = Vector3.Distance(piece.transform.position, spot);
             float seconds = 0.4f + distance * 0.8f, arcHeight = 0.08f + distance * 0.25f;
-            Flight.Begin(piece, spot, RandomYaw(piece.transform.rotation), seconds: seconds, arcHeight: arcHeight, delay: delay,
+            Flight.Begin(piece, spot, LayFlat(piece.transform.rotation), seconds: seconds, arcHeight: arcHeight, delay: delay,
                 softLanding: true, onLanded: () =>
                 {
                     if (cookable != null && !onPlate.Contains(cookable)) onPlate.Add(cookable);
@@ -238,6 +238,18 @@ namespace Omamagoto.Kitchen
         static Quaternion RandomYaw(Quaternion rotation)
         {
             return Quaternion.Euler(0, Random.Range(0f, 360f), 0) * rotation;
+        }
+
+        /// <summary>
+        /// 輪切りを平らに寝かせた向き（上から見た向きは、ばらばら）。輪切りは、にんじんの長さの向き（ピースの X）が厚さの向き。
+        /// その向きを、真上か真下の近いほうに向ける。
+        /// 2026-11-30：フライパンの中で傾いていた向きのまま皿に着くと、ほかのピースによりかかって、すべって皿から落ちることがあった
+        /// </summary>
+        static Quaternion LayFlat(Quaternion rotation)
+        {
+            Vector3 axis = rotation * Vector3.right;
+            Vector3 vertical = Vector3.Dot(axis, Vector3.up) >= 0 ? Vector3.up : Vector3.down;
+            return RandomYaw(Quaternion.FromToRotation(axis, vertical) * rotation);
         }
     }
 }
