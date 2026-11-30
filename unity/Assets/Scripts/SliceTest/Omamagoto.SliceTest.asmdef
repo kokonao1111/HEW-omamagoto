@@ -1,0 +1,18 @@
+{
+    "name": "Omamagoto.SliceTest",
+    "rootNamespace": "Omamagoto.SliceTest",
+    "references": [
+        "EzySlice",
+        "LibTessDotNet",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
