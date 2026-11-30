@@ -32,6 +32,9 @@ namespace Omamagoto.Kitchen
         [SerializeField] EventRouter router;
         [Tooltip("物の名前ごとの 3D モデル（現実の大きさ・底の真ん中が原点）。ない物は仮の形で出す")]
         [SerializeField] ItemModel[] models = new ItemModel[0];
+        [Tooltip("3D モデルの大きさ（1 = モデルのまま＝本物の野菜の大きさ）。再生中に変えても、すぐ変わる。" +
+            "2026-11-30：本物の大きさだと、キッチンに対して大きすぎた（ユーザー）")]
+        [SerializeField] float modelScale = 0.5f;
         [SerializeField] Material pepperMaterial;
         [SerializeField] Material broccoliMaterial;
         [SerializeField] Material stemMaterial;
@@ -46,6 +49,7 @@ namespace Omamagoto.Kitchen
         // 物の種類ごとに、作った形を取っておいて使い回す
         readonly Dictionary<string, List<Transform>> shown = new Dictionary<string, List<Transform>>();
         readonly Dictionary<Transform, Vector3> targets = new Dictionary<Transform, Vector3>();
+        readonly List<Transform> modelShapes = new List<Transform>(); // 3D モデルで出した物（modelScale をかける）
         readonly Dictionary<Transform, float> fallSpeeds = new Dictionary<Transform, float>(); // 落ちている速さ（m/秒）
         const float Gravity = 9.8f;
         float lastItemsTime = -999;
@@ -162,6 +166,7 @@ namespace Omamagoto.Kitchen
                 HideAll();
                 return;
             }
+            foreach (var shape in modelShapes) shape.localScale = Vector3.one * modelScale; // 再生中に変えても、すぐ合わせる
             foreach (var pair in targets)
             {
                 if (pair.Key.gameObject.activeSelf) Follow(pair.Key, pair.Value);
@@ -223,6 +228,8 @@ namespace Omamagoto.Kitchen
             root.SetParent(transform, false);
             if (TryCreateModel(kind, root))
             {
+                root.localScale = Vector3.one * modelScale;
+                modelShapes.Add(root);
                 root.gameObject.SetActive(false);
                 return root;
             }

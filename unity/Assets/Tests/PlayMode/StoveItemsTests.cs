@@ -52,7 +52,7 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
-        public IEnumerator モデルがあれば_それを出し_底がのる面にくる_寝かせる物は横に長い()
+        public IEnumerator モデルがあれば_それを出し_底がのる面にくる_寝かせる物は横に長い_大きさの倍率がかかる()
         {
             // 立った向きの細長い箱（横 4・高さ 20・奥行き 5 cm）を、にんじんのモデルの代わりにする
             var model = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -60,6 +60,7 @@ namespace Omamagoto.Tests
             model.SetActive(false);
             view.gameObject.SetActive(false);
             TestFields.Set(view, "models", new[] { new StoveItemsView.ItemModel { item = "carrot", model = model, lieDown = true } });
+            TestFields.Set(view, "modelScale", 0.5f);
             view.gameObject.SetActive(true);
 
             sender.Items("stove", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.1f });
@@ -71,7 +72,7 @@ namespace Omamagoto.Tests
             Bounds bounds = renderers[0].bounds;
             Vector3 surface = KitchenLayout.StoveAreaToWorld(0.5f, 0.1f);
             Assert.AreEqual(surface.y, bounds.min.y, 0.001f, "底がのる面にない");
-            Assert.AreEqual(0.2f, bounds.size.x, 0.001f, "横に寝ていない");
+            Assert.AreEqual(0.1f, bounds.size.x, 0.001f, "横に寝ていない（または大きさ 0.5 倍になっていない）");
             Assert.Less(Vector2.Distance(new Vector2(bounds.center.x, bounds.center.z), new Vector2(surface.x, surface.z)), 0.001f, "真ん中が届いた位置にない");
             Object.Destroy(model);
         }
