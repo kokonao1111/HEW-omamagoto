@@ -2,7 +2,9 @@
 
 camera/detect.py（ultralytics を使う）と同じ形の結果（Det）を返す。ちがいは、GPU を使えること：
   Windows で onnxruntime-directml を入れてあれば、DirectML で GPU を使う（CUDA を入れなくても、NVIDIA・AMD・Intel の GPU で動く）。
-  なければ CPU で動く。
+  Mac（Apple シリコン）では、CoreML で GPU・Neural Engine を使う（ふつうの onnxruntime に入っている）。
+    2026-11-30 の実測（best.onnx・640）：CPU 36 ms → CoreML 6.7 ms。結果は CPU とほぼ同じ（点数の差 0.005 くらい・枠のずれ 2〜3 画素）
+  どれもなければ CPU で動く。
 """
 import ast
 
@@ -13,6 +15,14 @@ import onnxruntime as ort
 from detect import Det
 
 IOU_THRESHOLD = 0.5  # 同じ物に重なった枠を 1 つにまとめるときの重なり具合
+# 上から順に、使えるものを 1 つ使う
+GPU_PROVIDERS = [
+    ("DmlExecutionProvider", None),                                  # Windows（onnxruntime-directml）
+    ("CUDAExecutionProvider", None),                                 # NVIDIA（onnxruntime-gpu）
+    ("CoreMLExecutionProvider", {"MLComputeUnits": "ALL"}),          # Mac（GPU と Neural Engine）
+]
+DEVICE_NAMES = {"DmlExecutionProvider": "GPU (DirectML)", "CUDAExecutionProvider": "GPU (CUDA)",
+                "CoreMLExecutionProvider": "GPU (CoreML)"}
 
 
 class OnnxDetector:
@@ -20,10 +30,15 @@ class OnnxDetector:
 
     def __init__(self, model_path, conf=0.4, use_gpu=True):
         providers = ["CPUExecutionProvider"]
-        if use_gpu and "DmlExecutionProvider" in ort.get_available_providers():
-            providers.insert(0, "DmlExecutionProvider")
+        available = ort.get_available_providers()
+        if use_gpu:
+            # 使える GPU を 1 つ選ぶ：Windows は DirectML、NVIDIA の CUDA、Mac は CoreML
+            for name, option in GPU_PROVIDERS:
+                if name in available:
+                    providers.insert(0, (name, option) if option else name)
+                    break
         self.session = ort.InferenceSession(str(model_path), providers=providers)
-        self.device = "GPU (DirectML)" if self.session.get_providers()[0] == "DmlExecutionProvider" else "CPU"
+        self.device = DEVICE_NAMES.get(self.session.get_providers()[0], "CPU")
         self.input_name = self.session.get_inputs()[0].name
         self.size = self.session.get_inputs()[0].shape[2]  # 正方形（640 など）
         metadata = self.session.get_modelmeta().custom_metadata_map
