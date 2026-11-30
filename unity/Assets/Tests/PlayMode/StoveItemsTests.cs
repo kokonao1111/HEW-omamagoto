@@ -40,19 +40,19 @@ namespace Omamagoto.Tests
         public IEnumerator itemsで_ピーマンとブロッコリーがコンロの上の位置に出る()
         {
             sender.Items("stove",
-                new SeenItem { Item = "pepper", X = 0.25f, Y = 0.5f },
-                new SeenItem { Item = "broccoli", X = 0.75f, Y = 0.5f },
-                new SeenItem { Item = "broccoli", X = 0.6f, Y = 0.2f });
+                new SeenItem { Item = "pepper", X = 0.1f, Y = 0.1f },
+                new SeenItem { Item = "broccoli", X = 0.9f, Y = 0.1f },
+                new SeenItem { Item = "broccoli", X = 0.6f, Y = 0.95f });
             yield return null;
 
             Assert.AreEqual(3, view.VisibleCount);
-            Vector3 expected = KitchenLayout.StoveAreaToWorld(0.25f, 0.5f);
+            Vector3 expected = KitchenLayout.StoveAreaToWorld(0.1f, 0.1f);
             Assert.Less(Vector3.Distance(view.Visible("pepper")[0].position, expected), 0.002f, "ピーマンがコンロの上の位置にない");
             Assert.AreEqual(2, view.Visible("broccoli").Count);
         }
 
         [UnityTest]
-        public IEnumerator モデルがあれば_それを出し_底がのる面にくる_寝かせる物は横に長い()
+        public IEnumerator モデルがあれば_それを出し_底がのる面にくる_寝かせる物は横に長い_大きさの倍率がかかる()
         {
             // 立った向きの細長い箱（横 4・高さ 20・奥行き 5 cm）を、にんじんのモデルの代わりにする
             var model = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -60,20 +60,78 @@ namespace Omamagoto.Tests
             model.SetActive(false);
             view.gameObject.SetActive(false);
             TestFields.Set(view, "models", new[] { new StoveItemsView.ItemModel { item = "carrot", model = model, lieDown = true } });
+            TestFields.Set(view, "modelScale", 0.5f);
             view.gameObject.SetActive(true);
 
-            sender.Items("stove", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.1f });
+            sender.Items("stove", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.02f }); // フライパンにかからない所（台の上）
             yield return null;
 
             Transform carrot = view.Visible("carrot")[0];
             var renderers = carrot.GetComponentsInChildren<Renderer>(true);
             Assert.AreEqual(1, renderers.Length, "仮の形ではなく、モデルが出ていない");
             Bounds bounds = renderers[0].bounds;
-            Vector3 surface = KitchenLayout.StoveAreaToWorld(0.5f, 0.1f);
+            Vector3 surface = KitchenLayout.StoveAreaToWorld(0.5f, 0.02f);
             Assert.AreEqual(surface.y, bounds.min.y, 0.001f, "底がのる面にない");
-            Assert.AreEqual(0.2f, bounds.size.x, 0.001f, "横に寝ていない");
+            Assert.AreEqual(0.1f, bounds.size.x, 0.001f, "横に寝ていない（または大きさ 0.5 倍になっていない）");
             Assert.Less(Vector2.Distance(new Vector2(bounds.center.x, bounds.center.z), new Vector2(surface.x, surface.z)), 0.001f, "真ん中が届いた位置にない");
             Object.Destroy(model);
+        }
+
+        [UnityTest]
+        public IEnumerator フライパンのふちの近くに置くと_中に寄るか外に出て_めりこまない()
+        {
+            Vector2 pan = KitchenLayout.PanCenterMm;
+            float panOuter = KitchenLayout.PanRadius / 1000f;
+
+            // ふちの少し内側（真ん中から 85 mm）→ ふちの内側に収まるまで寄って、底にのる
+            sender.Items("stove", AtPanDistance("pepper", 85, pan));
+            yield return null;
+            Transform pepper = view.Visible("pepper")[0];
+            float panFloor = KitchenLayout.ToWorld(0, 0, KitchenLayout.PanFloorZ).y;
+            for (float waited = 0; waited < 2f; waited += Time.deltaTime)
+            {
+                sender.Items("stove", AtPanDistance("pepper", 85, pan));
+                yield return null;
+            }
+            Bounds inside = BoundsOf(pepper);
+            Assert.AreEqual(panFloor, inside.min.y, 0.002f, "フライパンの底にのっていない（めりこんでいる・浮いている）");
+            Assert.Less(HorizontalFromPan(inside.center) + Mathf.Max(inside.extents.x, inside.extents.z), 0.077f, "ふちの内側に収まっていない");
+
+            // ふちのすぐ外（真ん中から 95 mm）→ フライパンにくっつく所まで外へ出て、天板にのる
+            for (float waited = 0; waited < 2f; waited += Time.deltaTime)
+            {
+                sender.Items("stove", AtPanDistance("pepper", 95, pan));
+                yield return null;
+            }
+            Bounds outside = BoundsOf(pepper);
+            Assert.AreEqual(KitchenLayout.ToWorld(0, 0, KitchenLayout.StoveTopZ).y, outside.min.y, 0.002f, "コンロの天板にのっていない");
+            Assert.Greater(HorizontalFromPan(pepper.position), panOuter, "フライパンの外に出ていない");
+        }
+
+        /// <summary>フライパンの真ん中から、手前へ distanceMm の所（items の位置にする。左右はコンロのはしまで 25 mm しかないので、手前で見る）</summary>
+        static SeenItem AtPanDistance(string item, float distanceMm, Vector2 panCenterMm)
+        {
+            float x = panCenterMm.x, y = panCenterMm.y - distanceMm;
+            return new SeenItem
+            {
+                Item = item,
+                X = (x - KitchenLayout.StoveX) / KitchenLayout.StoveWidth,
+                Y = y / (KitchenLayout.StoveY + KitchenLayout.StoveDepth),
+            };
+        }
+
+        static float HorizontalFromPan(Vector3 world)
+        {
+            Vector3 center = KitchenLayout.PanBottomCenter;
+            return new Vector2(world.x - center.x, world.z - center.z).magnitude;
+        }
+
+        static Bounds BoundsOf(Transform shape)
+        {
+            var renderers = shape.GetComponentsInChildren<Renderer>();
+            Bounds bounds = renderers[0].bounds;
+            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            return bounds;
         }
 
         [UnityTest]
@@ -119,10 +177,10 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator 動いた位置についていき_一覧から消えたらかくれる()
         {
-            sender.Items("stove", new SeenItem { Item = "pepper", X = 0.2f, Y = 0.5f });
+            sender.Items("stove", new SeenItem { Item = "pepper", X = 0.2f, Y = 0.1f });
             yield return null;
-            sender.Items("stove", new SeenItem { Item = "pepper", X = 0.8f, Y = 0.5f });
-            Vector3 target = KitchenLayout.StoveAreaToWorld(0.8f, 0.5f);
+            sender.Items("stove", new SeenItem { Item = "pepper", X = 0.8f, Y = 0.1f });
+            Vector3 target = KitchenLayout.StoveAreaToWorld(0.8f, 0.1f);
             Transform pepper = view.Visible("pepper")[0];
             yield return Wait.Until(() => Vector3.Distance(pepper.position, target) < 0.002f, 2, "ピーマンが新しい位置へ動かない");
 

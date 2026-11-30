@@ -65,6 +65,7 @@
 | Enter | 提供（serve。テスト用に 80 点） |
 | M | 電子レンジの扉を開ける / 閉める（door） |
 | V | 野菜のテストを始める / 終わる（カメラなしで試す用）。テスト中は、**マウスの左ドラッグで野菜を動かす**・右クリックで消す・N で次の種類をふやす（8 種類）。カメラと同じ items を送る |
+| B | まな板の上の野菜を、次の種類にかえる（C で切ると二つに割れる・A でフライパンへ） |
 | R | リセット（サーバーにつながっていれば、サーバーに頼む） |
 | D | デモを始める / 止める |
 | F1 | 左上の「届いたイベント」の表示を出す / 消す |
@@ -121,7 +122,8 @@ router.OnCut += e => Debug.Log($"ピースが {e.Count} 個になった");
 | `Assets/Scripts/Kitchen/PanView.cs` | フライパンと皿（ピースを受け取る・焼く・湯気・跳ねる・皿へ移す） |
 | `Assets/Scripts/Kitchen/GasBurnerView.cs` | ガスコンロの右のバーナー（炎・炎の光・つまみを回す） |
 | `Assets/Scripts/Kitchen/MicrowaveDoorView.cs` | 電子レンジの扉（door の角度まで開く・閉まる） |
-| `Assets/Scripts/Kitchen/StoveItemsView.cs` | カメラで見た野菜（items）を、コンロのあたりに出す。本番の野菜のモデル（`Art/Models/Food` の丸ごと版 8 種類。長い野菜は寝かせる）を使う。モデルがない物は仮の形。フライパンに入ると底まで落ちる |
+| `Assets/Scripts/Kitchen/BoardVegetableView.cs` | まな板の上の野菜（本番のモデル）。cut で二つに割れて切り口を上にして開く。add で半分がフライパン・皿へ飛ぶ。position の item でほかの野菜にかわる |
+| `Assets/Scripts/Kitchen/StoveItemsView.cs` | カメラで見た野菜（items）を、コンロのあたりに出す。本番の野菜のモデル（`Art/Models/Food` の丸ごと版 8 種類。長い野菜は寝かせる）を使う。モデルがない物は仮の形。フライパンに入ると底まで落ちる。フライパンのふちにかかる所に置くと、中に寄せるか外に出す（めりこまない） |
 | `Assets/Scripts/Kitchen/ShakerView.cs` | 塩・こしょうの入れ物（飛んでいって振る・粒） |
 | `Assets/Scripts/Kitchen/CookablePiece.cs` | 焼ける食材のピース（焼け具合で色とつやが変わる。どの野菜にも付けられる） |
 | `Assets/Scripts/Kitchen/Flight.cs` | 物を山なりに飛ばして置く |

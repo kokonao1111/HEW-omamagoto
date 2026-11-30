@@ -14,6 +14,7 @@ namespace Omamagoto.Testing
     ///   マウスの左    野菜をつかんで動かす（フライパンの上で放すと、ふちを越えて中に落ちる）
     ///   マウスの右    野菜を消す
     ///   N             次の種類の野菜を 1 つふやす（8 種類を順に）
+    ///   B             まな板の上の野菜を、次の種類にかえる（いつでも使える。C で切る・A でフライパンへ は KeyboardEventSender）
     ///
     /// 動かせるのはカメラが見る範囲と同じ、コンロの左右のはばの中（手前は台のはしまで）。
     /// </summary>
@@ -34,6 +35,7 @@ namespace Omamagoto.Testing
         bool testing;
         int dragging = -1;
         int nextKind = 2;
+        int boardKind;
         float lastSent = -999;
         GUIStyle textStyle;
 
@@ -50,6 +52,12 @@ namespace Omamagoto.Testing
         {
             var keyboard = Keyboard.current;
             if (keyboard != null && keyboard.vKey.wasPressedThisFrame) SetTesting(!testing);
+            if (keyboard != null && keyboard.bKey.wasPressedThisFrame)
+            {
+                if (demo != null) demo.StopByUser();
+                boardKind = (boardKind + 1) % Kinds.Length;
+                sender.VegetablePosition(Kinds[boardKind], 0.5f, 0.5f, 0);
+            }
             if (!testing) return;
 
             if (keyboard != null && keyboard.nKey.wasPressedThisFrame) AddNext();
@@ -167,7 +175,7 @@ namespace Omamagoto.Testing
                 textStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
                 textStyle.normal.textColor = Color.white;
             }
-            const string help = "野菜のテスト：左ドラッグで動かす・右クリックで消す・N でふやす・V で終わる";
+            const string help = "野菜のテスト：左ドラッグで動かす・右クリックで消す・N でふやす・V で終わる（まな板：B でかえる・C で切る・A で入れる）";
             var area = new Rect(8, Screen.height - 36, 640, 28);
             GUI.Box(area, GUIContent.none);
             GUI.Label(new Rect(area.x + 6, area.y + 4, area.width - 12, 20), help, textStyle);

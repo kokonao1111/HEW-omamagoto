@@ -32,6 +32,9 @@ namespace Omamagoto.Kitchen
         [SerializeField] EventRouter router;
         [Tooltip("物の名前ごとの 3D モデル（現実の大きさ・底の真ん中が原点）。ない物は仮の形で出す")]
         [SerializeField] ItemModel[] models = new ItemModel[0];
+        [Tooltip("3D モデルの大きさ（1 = モデルのまま＝本物の野菜の大きさ）。再生中に変えても、すぐ変わる。" +
+            "2026-11-30：本物の大きさだと、キッチンに対して大きすぎた（ユーザー）")]
+        [SerializeField] float modelScale = 0.5f;
         [SerializeField] Material pepperMaterial;
         [SerializeField] Material broccoliMaterial;
         [SerializeField] Material stemMaterial;
@@ -46,6 +49,8 @@ namespace Omamagoto.Kitchen
         // 物の種類ごとに、作った形を取っておいて使い回す
         readonly Dictionary<string, List<Transform>> shown = new Dictionary<string, List<Transform>>();
         readonly Dictionary<Transform, Vector3> targets = new Dictionary<Transform, Vector3>();
+        readonly List<Transform> modelShapes = new List<Transform>(); // 3D モデルで出した物（modelScale をかける）
+        readonly Dictionary<Transform, float> footprints = new Dictionary<Transform, float>(); // 上から見た半径（m。大きさ 1 のとき）
         readonly Dictionary<Transform, float> fallSpeeds = new Dictionary<Transform, float>(); // 落ちている速さ（m/秒）
         const float Gravity = 9.8f;
         float lastItemsTime = -999;
@@ -124,7 +129,7 @@ namespace Omamagoto.Kitchen
                     continue;
                 }
                 int nearest = NearestIndex(remaining, shape.gameObject.activeSelf ? shape.position : remaining[0]);
-                Vector3 target = remaining[nearest];
+                Vector3 target = FitAroundPan(remaining[nearest], RadiusOf(shape));
                 remaining.RemoveAt(nearest);
                 if (!shape.gameObject.activeSelf) shape.position = target; // 新しく出た物は、その場に出す
                 shape.gameObject.SetActive(true);
@@ -162,6 +167,7 @@ namespace Omamagoto.Kitchen
                 HideAll();
                 return;
             }
+            foreach (var shape in modelShapes) shape.localScale = Vector3.one * modelScale; // 再生中に変えても、すぐ合わせる
             foreach (var pair in targets)
             {
                 if (pair.Key.gameObject.activeSelf) Follow(pair.Key, pair.Value);
@@ -205,6 +211,54 @@ namespace Omamagoto.Kitchen
             shape.position = new Vector3(horizontal.x, y, horizontal.z);
         }
 
+        /// <summary>
+        /// フライパンの中で、物を置ける半径（mm）。これより外は、内側のかべが底から立ち上がっている
+        /// （KitchenToolBuilder のフライパンの形で、半径 76 mm の所のかべの高さが底から約 4 mm）
+        /// </summary>
+        const float PanUsableRadiusMm = 76;
+
+        /// <summary>
+        /// フライパンにかからないように、置く位置を直す（2026-11-30）。
+        /// 前は、真ん中がフライパンの内側（半径 80 mm）より外なら、コンロの天板（フライパンの底より 37 mm 低い）に置いていたので、
+        /// フライパンのふちの近くに置くと、物がフライパンにめりこんで、上の方しか見えなかった。
+        /// - 真ん中がフライパンの上（半径 90 mm の中）→ 物の大きさを考えて、ふちの内側に収まるまで、真ん中へ寄せる（底にのる）
+        /// - フライパンのすぐ外（物の半径の分まで）→ フライパンにくっつく所まで、外へ出す
+        /// </summary>
+        public static Vector3 FitAroundPan(Vector3 world, float radius)
+        {
+            Vector3 center = KitchenLayout.PanBottomCenter;
+            var offset = new Vector2(world.x - center.x, world.z - center.z);
+            float distance = offset.magnitude;
+            float panOuter = KitchenLayout.PanRadius / 1000f;
+
+            float fitted;
+            if (distance < panOuter) fitted = Mathf.Min(distance, Mathf.Max(0, PanUsableRadiusMm / 1000f - radius));
+            else if (distance < panOuter + radius) fitted = panOuter + radius;
+            else return world;
+
+            Vector2 direction = distance > 1e-5f ? offset / distance : Vector2.zero;
+            Vector2 moved = new Vector2(center.x, center.z) + direction * fitted;
+            float surface = KitchenLayout.StoveSurfaceZ(moved.x * 1000, moved.y * 1000);
+            return new Vector3(moved.x, KitchenLayout.ToWorld(0, 0, surface).y, moved.y);
+        }
+
+        /// <summary>物の、上から見た半径（m）。今の大きさの倍率をかける</summary>
+        float RadiusOf(Transform shape)
+        {
+            return footprints.TryGetValue(shape, out float radius) ? radius * shape.localScale.x : 0;
+        }
+
+        /// <summary>形を作ったときに、上から見た半径（大きさ 1 のとき）を測っておく</summary>
+        void MeasureFootprint(Transform root)
+        {
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) return;
+            Bounds bounds = renderers[0].bounds;
+            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            float scale = Mathf.Max(root.localScale.x, 1e-5f);
+            footprints[root] = Mathf.Max(bounds.size.x, bounds.size.z) / 2 / scale;
+        }
+
         static float PanRimY => KitchenLayout.ToWorld(0, 0, KitchenLayout.PanRimZ).y;
 
         /// <summary>その位置が、フライパンのふちの内側か（上から見て）</summary>
@@ -223,6 +277,9 @@ namespace Omamagoto.Kitchen
             root.SetParent(transform, false);
             if (TryCreateModel(kind, root))
             {
+                MeasureFootprint(root);
+                root.localScale = Vector3.one * modelScale;
+                modelShapes.Add(root);
                 root.gameObject.SetActive(false);
                 return root;
             }
@@ -234,6 +291,7 @@ namespace Omamagoto.Kitchen
                 case "broccoli": BuildBroccoli(root); break;
                 default: Part(root, PrimitiveType.Sphere, new Vector3(0, 0.025f, 0), new Vector3(0.05f, 0.05f, 0.05f), stemMaterial); break;
             }
+            MeasureFootprint(root);
             root.gameObject.SetActive(false);
             return root;
         }

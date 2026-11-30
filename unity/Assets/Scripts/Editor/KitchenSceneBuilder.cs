@@ -69,6 +69,7 @@ namespace Omamagoto.Editor
             BuildKnife(items, router);
             BuildCarrot(items, router, pan);
             BuildStoveItems(items, router);
+            BuildBoardVegetable(items, router, pan);
             if (HideCarrot) HideObjects(root, "Carrot");
 
             KitchenLightingSetup.Apply();
@@ -146,28 +147,13 @@ namespace Omamagoto.Editor
                 ("stemMaterial", KitchenMaterials.VegetableStem));
 
             // 本番の野菜のモデル（丸ごと版）。長い野菜は寝かせる
-            var models = new (string item, string path, bool lieDown)[]
-            {
-                ("pepper", "green_pepper/whole_green_pepper", false),
-                ("broccoli", "broccoli/whole_broccoli", false),
-                ("onion", "onion/whole_onion", false),
-                ("carrot", "carrot/whole_carrot_aligned", true),
-                ("eggplant", "eggplant/whole_eggplant", true),
-                ("corn", "corn/whole_corn", true),
-                ("chili", "chili/whole_chili", true),
-                ("napa_cabbage", "napa_cabbage/whole_napa_cabbage", true),
-            };
             var serialized = new SerializedObject(view);
             var list = serialized.FindProperty("models");
             list.arraySize = 0;
-            foreach (var (item, path, lieDown) in models)
+            foreach (var (item, folder, whole, _, lieDown) in Vegetables)
             {
-                var model = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Art/Models/Food/{path}.glb");
-                if (model == null)
-                {
-                    Debug.LogWarning($"野菜のモデルがない：{path}.glb（仮の形で出す）");
-                    continue;
-                }
+                var model = LoadVegetable(folder, whole);
+                if (model == null) continue;
                 list.arraySize++;
                 var entry = list.GetArrayElementAtIndex(list.arraySize - 1);
                 entry.FindPropertyRelative("item").stringValue = item;
@@ -178,6 +164,54 @@ namespace Omamagoto.Editor
 
             // カメラなしで試す用：V キーで、マウスで野菜を動かす（items を送る）
             if (router.GetComponent<VegetableTestSender>() == null) router.gameObject.AddComponent<VegetableTestSender>();
+        }
+
+        /// <summary>
+        /// 野菜の本番のモデル（Art/Models/Food）。item は items・position の名前。
+        /// 長い野菜（lieDown）は、丸ごと版を横に寝かせて置く（モデルは立った向きで入っている）
+        /// </summary>
+        static readonly (string item, string folder, string whole, string halves, bool lieDown)[] Vegetables =
+        {
+            ("pepper", "green_pepper", "whole_green_pepper", "pepper_halves", false),
+            ("broccoli", "broccoli", "whole_broccoli", "broccoli_halves", false),
+            ("onion", "onion", "whole_onion", "onion_halves", false),
+            ("carrot", "carrot", "whole_carrot_aligned", "carrot_halves", true),
+            ("eggplant", "eggplant", "whole_eggplant", "eggplant_halves", true),
+            ("corn", "corn", "whole_corn", "corn_halves", true),
+            ("chili", "chili", "whole_chili", "chili_halves", true),
+            ("napa_cabbage", "napa_cabbage", "whole_napa_cabbage", "napa_cabbage_halves", true),
+        };
+
+        static GameObject LoadVegetable(string folder, string file)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Art/Models/Food/{folder}/{file}.glb");
+            if (model == null) Debug.LogWarning($"野菜のモデルがない：{folder}/{file}.glb");
+            return model;
+        }
+
+        /// <summary>まな板の上の野菜（本番のモデル。切ると二つに割れる）</summary>
+        static void BuildBoardVegetable(Transform parent, EventRouter router, PanView pan)
+        {
+            var board = new GameObject("BoardVegetable");
+            board.transform.SetParent(parent, false);
+            var view = board.AddComponent<BoardVegetableView>();
+            SetFields(view, ("router", router), ("pan", pan));
+
+            var serialized = new SerializedObject(view);
+            var list = serialized.FindProperty("models");
+            list.arraySize = 0;
+            foreach (var (item, folder, whole, halves, lieDown) in Vegetables)
+            {
+                var wholeModel = LoadVegetable(folder, whole);
+                if (wholeModel == null) continue;
+                list.arraySize++;
+                var entry = list.GetArrayElementAtIndex(list.arraySize - 1);
+                entry.FindPropertyRelative("item").stringValue = item;
+                entry.FindPropertyRelative("whole").objectReferenceValue = wholeModel;
+                entry.FindPropertyRelative("halves").objectReferenceValue = LoadVegetable(folder, halves);
+                entry.FindPropertyRelative("lieDown").boolValue = lieDown;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
         /// <summary>にんじん（仮。野菜はチームで作ったモデルに入れかえる予定）</summary>
