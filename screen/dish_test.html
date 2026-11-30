@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>料理の写真テスト</title>
+<style>
+  :root { --bg: #eef1ee; --panel: #fafbfa; --ink: #1d2622; --muted: #5b6862; --line: #d3dbd6; --accent: #c8452c; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 "Hiragino Sans", "Yu Gothic", sans-serif; }
+  .app { display: grid; grid-template-columns: 320px 1fr; gap: 12px; padding: 12px 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 12px; align-content: start; }
+  h1 { margin: 0; font-size: 18px; }
+  h2 { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+  .vegs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+  label { display: flex; align-items: center; gap: 6px; }
+  .row { display: grid; grid-template-columns: 90px 1fr 48px; align-items: center; gap: 6px; }
+  .row output { font-variant-numeric: tabular-nums; text-align: right; }
+  button { font: inherit; font-weight: 700; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: #eef2ef; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { min-height: 3em; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+  .views { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-content: start; }
+  figure { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  figcaption { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  #stage canvas, figure img, figure canvas { width: 100%; height: auto; display: block; border-radius: 6px; }
+  .checker { background: repeating-conic-gradient(#cfd6d2 0 25%, #fff 0 50%) 0 0 / 20px 20px; border-radius: 6px; }
+  details { font-size: 12px; color: var(--muted); }
+  pre { white-space: pre-wrap; font-size: 11px; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <h1>料理の写真テスト</h1>
+    <p style="margin:0;font-size:12px;color:var(--muted)">野菜の GLB を 3D の皿に盛り付けて、料理の状態を付け、写真を作るサーバー（dish_server.py）に「料理だけ・背景透明」で頼む。要件定義書 5.12 の試し。</p>
+    <div><h2>野菜（おまかせはここから 2〜3 個）</h2><div class="vegs" id="vegs"></div></div>
+    <div class="row"><span>焼き加減</span><input type="range" id="done" min="0" max="2.5" step="0.1" value="1.2"><output id="doneOut"></output></div>
+    <div class="row"><span>塩 (g)</span><input type="range" id="salt" min="0" max="6" step="0.1" value="1.5"><output id="saltOut"></output></div>
+    <div class="row"><span>こしょう (g)</span><input type="range" id="pep" min="0" max="2.5" step="0.1" value="0.5"><output id="pepOut"></output></div>
+    <button id="random">おまかせで料理する</button>
+    <button id="plate">選んだ野菜で盛り付ける</button>
+    <button class="primary" id="gen">写真を作る（約 20〜30 秒）</button>
+    <div id="status">準備中…</div>
+    <details><summary>AI に送った指示</summary><pre id="prompt"></pre></details>
+  </aside>
+  <main class="views">
+    <figure><figcaption>① 3D で盛り付けた皿（AI に送る画像）</figcaption><div id="stage"></div></figure>
+    <figure><figcaption>② できた料理の写真（背景透明。市松模様が透明の所）</figcaption><div class="checker"><img id="result" alt=""></div></figure>
+    <figure style="grid-column: 1 / -1"><figcaption>③ 空の皿に、できた写真を重ねた（お客さんの画面での見え方の目安）</figcaption><canvas id="compose" width="1536" height="1024"></canvas></figure>
+  </main>
+</div>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const $ = (id) => document.getElementById(id);
+// こばだいの野菜 GLB（unity/Assets/Art/Models/Food）。dish_server.py が /food/ で配る
+const VEGS = [
+  { id: "carrot", ja: "にんじん", en: "carrot", whole: "carrot/whole_carrot_aligned.glb", halves: "carrot/carrot_halves.glb" },
+  { id: "green_pepper", ja: "ピーマン", en: "green bell pepper", whole: "green_pepper/whole_green_pepper.glb", halves: "green_pepper/pepper_halves.glb" },
+  { id: "broccoli", ja: "ブロッコリー", en: "broccoli", whole: "broccoli/whole_broccoli.glb", halves: "broccoli/broccoli_halves.glb" },
+  { id: "chili", ja: "とうがらし", en: "red chili pepper", whole: "chili/whole_chili.glb", halves: "chili/chili_halves.glb" },
+  { id: "eggplant", ja: "なす", en: "eggplant", whole: "eggplant/whole_eggplant.glb", halves: "eggplant/eggplant_halves.glb" },
+  { id: "onion", ja: "たまねぎ", en: "onion", whole: "onion/whole_onion.glb", halves: "onion/onion_halves.glb" },
+  { id: "napa_cabbage", ja: "はくさい", en: "napa cabbage", whole: "napa_cabbage/whole_napa_cabbage.glb", halves: "napa_cabbage/napa_cabbage_halves.glb" },
+  { id: "corn", ja: "とうもろこし", en: "corn on the cob", whole: "corn/whole_corn.glb", halves: "corn/corn_halves.glb" },
+];
+$("vegs").innerHTML = VEGS.map((v, i) => `<label><input type="checkbox" value="${v.id}" ${i < 4 ? "checked" : ""}> ${v.ja}</label>`).join("");
+for (const [id, unit] of [["done", ""], ["salt", ""], ["pep", ""]]) {
+  const show = () => ($(id + "Out").textContent = (+$(id).value).toFixed(1) + unit);
+  $(id).addEventListener("input", show); show();
+}
+
+// ---------- 3D ----------
+const W = 1536, H = 1024;   // 写真と同じ横長
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+$("stage").appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe9e4dc);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-0.4, 1.2, 0.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -0.3, right: 0.3, top: 0.3, bottom: -0.3 });
+scene.add(sun);
+// 台（明るい石）と皿（直径 30 cm）
+const table = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshStandardMaterial({ color: 0xe6e1d8, roughness: 0.8 }));
+table.rotation.x = -Math.PI / 2;
+table.receiveShadow = true;
+scene.add(table);
+const PLATE_R = 0.15, PLATE_TOP = 0.012;
+const plateProfile = [[0, 0.004], [0.06, 0.004], [0.062, 0], [0.07, 0], [0.072, 0.004], [0.13, 0.012], [0.15, 0.022], [0.152, 0.024], [0.148, 0.025], [0.12, 0.015], [0.1, PLATE_TOP], [0, PLATE_TOP]]
+  .map(([r, y]) => new THREE.Vector2(r, y));
+const plate = new THREE.Mesh(new THREE.LatheGeometry(plateProfile, 96), new THREE.MeshPhysicalMaterial({ color: 0xf7f5f0, roughness: 0.25, clearcoat: 0.6, side: THREE.DoubleSide }));
+plate.castShadow = plate.receiveShadow = true;
+scene.add(plate);
+// AI に送る角度：手前の右から、見下ろし約 35 度（お客さんの画面のカメラも同じ角度にする予定）
+const camera = new THREE.PerspectiveCamera(30, W / H, 0.01, 10);
+{
+  const el = THREE.MathUtils.degToRad(35), az = THREE.MathUtils.degToRad(25), d = 0.75;
+  camera.position.set(Math.sin(az) * Math.cos(el) * d, Math.sin(el) * d + PLATE_TOP, Math.cos(az) * Math.cos(el) * d);
+  camera.lookAt(0, PLATE_TOP + 0.02, 0);
+}
+const render = () => renderer.render(scene, camera);
+
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+const cache = new Map();
+async function loadVeg(file) {
+  if (!cache.has(file)) cache.set(file, loader.loadAsync("/food/" + file).then((g) => g.scene));
+  return (await cache.get(file)).clone(true);
+}
+
+let food = new THREE.Group(), specks = new THREE.Group(), dish = null;
+scene.add(food, specks);
+
+// 焼き加減で色を変える（0 生 〜 2.5 真っ黒）
+function cookTint(obj, done) {
+  const brown = new THREE.Color(0x5a2c10), black = new THREE.Color(0x1a120c);
+  const t = THREE.MathUtils.clamp((done - 0.8) / 1.0, 0, 0.55), burnt = THREE.MathUtils.clamp((done - 1.8) / 0.7, 0, 0.8);
+  obj.traverse((m) => {
+    if (!m.isMesh) return;
+    m.castShadow = m.receiveShadow = true;
+    const mats = (Array.isArray(m.material) ? m.material : [m.material]).map((mat) => {
+      const c = mat.clone();
+      if (c.color) c.color.lerp(brown, t).lerp(black, burnt);
+      if (done >= 0.8 && "roughness" in c) c.roughness = Math.min(c.roughness, 0.45);   // 焼けると、つやが出る
+      return c;
+    });
+    m.material = Array.isArray(m.material) ? mats : mats[0];
+  });
+}
+
+// 塩・こしょうの粒を、上から落として、当たった所に置く
+function sprinkle(saltG, pepG) {
+  scene.remove(specks);
+  specks = new THREE.Group();
+  scene.add(specks);
+  const targets = [];
+  food.traverse((m) => m.isMesh && targets.push(m));
+  targets.push(plate);
+  const ray = new THREE.Raycaster();
+  const put = (n, color, size) => {
+    const inst = new THREE.InstancedMesh(new THREE.SphereGeometry(size, 6, 4), new THREE.MeshStandardMaterial({ color, roughness: 0.6 }), n);
+    const mtx = new THREE.Matrix4();
+    let k = 0;
+    for (let i = 0; i < n * 3 && k < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.09;
+      ray.set(new THREE.Vector3(Math.cos(a) * r, 0.5, Math.sin(a) * r), new THREE.Vector3(0, -1, 0));
+      const hit = ray.intersectObjects(targets, false)[0];
+      if (!hit) continue;
+      mtx.makeTranslation(hit.point.x, hit.point.y + size * 0.5, hit.point.z);
+      inst.setMatrixAt(k++, mtx);
+    }
+    inst.count = k;
+    specks.add(inst);
+  };
+  put(Math.round(saltG * 70), 0xffffff, 0.0012);
+  put(Math.round(pepG * 90), 0x151210, 0.0010);
+}
+
+// 盛り付ける：items = [{veg, cut}]
+async function arrange(items, done, saltG, pepG) {
+  scene.remove(food);
+  food = new THREE.Group();
+  scene.add(food);
+  const n = items.length;
+  for (let i = 0; i < n; i++) {
+    const { veg, cut } = items[i];
+    const obj = await loadVeg(cut ? veg.halves : veg.whole);
+    // 野菜は立った向き（長さが +Y）なので、寝かせる。大きすぎるもの（はくさい・とうもろこし）は皿に入るように小さくする
+    const holder = new THREE.Group();
+    holder.add(obj);
+    holder.rotation.set(-Math.PI / 2, 0, 0);   // X 軸で寝かせる（二つ切りは左右＝X に並んでいるので、横に並んだまま寝る）
+    holder.updateMatrixWorld(true);
+    let box = new THREE.Box3().setFromObject(holder);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = Math.min(1, 0.11 / Math.max(size.x, size.z));
+    holder.scale.setScalar(scale);
+    const wrap = new THREE.Group();
+    wrap.add(holder);
+    wrap.rotation.y = Math.random() * Math.PI * 2;
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.5, r = n === 1 ? 0 : 0.055;
+    wrap.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    wrap.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(wrap);
+    wrap.position.y += PLATE_TOP - box.min.y;
+    cookTint(wrap, done);
+    food.add(wrap);
+  }
+  food.updateMatrixWorld(true);
+  sprinkle(saltG, pepG);
+  dish = { items, done, saltG, pepG };
+  render();
+}
+
+// ---------- AI への指示（screen/index.html の dishPrompt と同じ段階） ----------
+function level(v, steps) { let i = 0; while (i < steps.length - 1 && v >= steps[i + 1][0]) i++; return steps[i][1]; }
+function buildPrompt(d) {
+  const names = d.items.map(({ veg, cut }) => (cut ? `one ${veg.en} cut in half lengthwise (both halves, cut sides visible)` : `one whole ${veg.en}`));
+  const done = level(d.done, [[0, "raw: fresh, crisp, no browning at all"], [0.5, "barely cooked: still firm, only slightly softened"], [0.8, "lightly sauteed: tender, a little glossy, a few light golden spots"], [1.2, "perfectly sauteed in butter: glossy, golden caramelized edges"], [1.6, "overcooked: dark brown edges and some black charred spots, slightly shriveled"], [2.2, "badly burnt: mostly dark brown and black, charred and shriveled"]]);
+  const salt = level(d.saltG, [[0, "no salt at all"], [0.1, "a tiny pinch of salt, almost invisible"], [1.5, "lightly salted, a few fine salt grains"], [3, "well salted, salt grains visible here and there"], [4.5, "too salty: white salt crystals on every piece"], [6, "extremely over-salted: a thick crust of white salt crystals and small piles of salt"]]);
+  const pep = level(d.pepG, [[0, "no black pepper"], [0.1, "a few specks of black pepper"], [0.8, "sprinkled with black pepper"], [1.6, "heavily peppered: black pepper all over"], [2.5, "extremely peppered: mostly covered in coarse black pepper"]]);
+  return "This is a 3D render of a dish of cooked vegetables on a white plate: " + names.join(", ") + ". " +
+    "Create a realistic food photograph of the same dish as real cooked food: keep exactly the same vegetables, the same number of pieces, " +
+    "the same shapes and sizes and the same arrangement. Do not add or remove anything (no garnish, no sauce, no extra herbs). " +
+    `Doneness: ${done}. Salt (${d.saltG.toFixed(1)} g): ${salt}. Black pepper (${d.pepG.toFixed(1)} g): ${pep}. ` +
+    "Make the doneness and the amounts of salt and pepper clearly visible. Show only the food, without the plate and without the table, " +
+    "on a fully transparent background, viewed from the front right at about 35 degrees above, centered, soft natural daylight. No text.";
+}
+
+// ---------- 写真を作る ----------
+const status = (t) => ($("status").textContent = t);
+async function generate() {
+  if (!dish) return;
+  render();
+  const image = renderer.domElement.toDataURL("image/jpeg", 0.9);
+  const prompt = buildPrompt(dish);
+  $("prompt").textContent = prompt;
+  $("gen").disabled = true;
+  const t0 = performance.now();
+  const timer = setInterval(() => status(`写真を作っています… ${((performance.now() - t0) / 1000).toFixed(0)} 秒`), 500);
+  try {
+    const r = await fetch("/dish", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, image, background: "transparent", quality: "medium", size: "1536x1024" }) });
+    const j = await r.json();
+    if (!r.ok || !j.image) throw new Error(j.error || "status " + r.status);
+    $("result").src = j.image;
+    await composeOnPlate(j.image);
+    status(`できた（${((performance.now() - t0) / 1000).toFixed(1)} 秒）。screen/generated/ にも保存された`);
+  } catch (e) {
+    status("失敗：" + e.message + "\n（dish_server.py を OPENAI_API_KEY 付きで動かしているか確かめる）");
+  } finally {
+    clearInterval(timer);
+    $("gen").disabled = false;
+  }
+}
+// 空の皿の上に、できた写真（料理だけ）を重ねる
+async function composeOnPlate(url) {
+  const keep = food.visible;
+  food.visible = specks.visible = false;
+  render();
+  const empty = renderer.domElement.toDataURL("image/png");
+  food.visible = specks.visible = keep;
+  render();
+  const [bg, fg] = await Promise.all([empty, url].map((src) => new Promise((ok) => { const im = new Image(); im.onload = () => ok(im); im.src = src; })));
+  const g = $("compose").getContext("2d");
+  g.drawImage(bg, 0, 0, W, H);
+  // AI は料理を大きく描き直すことがあるので、料理の範囲（透明でない所）を見つけて、皿の内側に収まる大きさにする
+  const tmp = document.createElement("canvas");
+  tmp.width = fg.width; tmp.height = fg.height;
+  const tg = tmp.getContext("2d");
+  tg.drawImage(fg, 0, 0);
+  const a = tg.getImageData(0, 0, fg.width, fg.height).data;
+  let x0 = fg.width, y0 = fg.height, x1 = 0, y1 = 0;
+  for (let y = 0; y < fg.height; y += 2) for (let x = 0; x < fg.width; x += 2) {
+    if (a[(y * fg.width + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  // 皿の内側（半径の 80%）を画面に写した範囲
+  const pts = [];
+  for (let i = 0; i < 32; i++) {
+    const t = (i / 32) * Math.PI * 2;
+    const v = new THREE.Vector3(Math.cos(t) * PLATE_R * 0.8, PLATE_TOP, Math.sin(t) * PLATE_R * 0.8).project(camera);
+    pts.push([(v.x + 1) / 2 * W, (1 - v.y) / 2 * H]);
+  }
+  const px0 = Math.min(...pts.map((p) => p[0])), px1 = Math.max(...pts.map((p) => p[0]));
+  const py0 = Math.min(...pts.map((p) => p[1])), py1 = Math.max(...pts.map((p) => p[1]));
+  const fw = x1 - x0, fh = y1 - y0;
+  const k = Math.min((px1 - px0) / fw, ((py1 - py0) * 1.6) / fh, 1.5);   // 料理には高さがあるので、縦は皿の 1.6 倍まで
+  const dw = fw * k, dh = fh * k;
+  const cx = (px0 + px1) / 2, cy = (py0 + py1) / 2;
+  const dx = cx - dw / 2, dy = cy + (py1 - py0) * 0.36 - dh;   // 料理の下の端を、皿の真ん中より少し手前に置く
+  g.save();
+  g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 18; g.shadowOffsetY = 8;   // 皿に落ちる影の代わり
+  g.drawImage(fg, x0, y0, fw, fh, dx, dy, dw, dh);
+  g.restore();
+}
+
+// ---------- ボタン ----------
+const checked = () => [...document.querySelectorAll("#vegs input:checked")].map((c) => VEGS.find((v) => v.id === c.value));
+$("random").onclick = async () => {
+  const pool = checked().length ? checked() : VEGS;
+  const pick = [...pool].sort(() => Math.random() - 0.5).slice(0, 2 + Math.floor(Math.random() * 2));
+  const items = pick.map((veg) => ({ veg, cut: Math.random() < 0.6 }));
+  $("done").value = (Math.random() * 2.4).toFixed(1); $("salt").value = (Math.random() * 5).toFixed(1); $("pep").value = (Math.random() * 2).toFixed(1);
+  for (const id of ["done", "salt", "pep"]) $(id).dispatchEvent(new Event("input"));
+  status("盛り付け中…");
+  await arrange(items, +$("done").value, +$("salt").value, +$("pep").value);
+  status("盛り付けた：" + items.map(({ veg, cut }) => veg.ja + (cut ? "（半分）" : "（丸ごと）")).join("・"));
+};
+$("plate").onclick = async () => {
+  const items = checked().slice(0, 4).map((veg) => ({ veg, cut: true }));
+  if (!items.length) return status("野菜を 1 つ以上えらぶ");
+  status("盛り付け中…");
+  await arrange(items, +$("done").value, +$("salt").value, +$("pep").value);
+  status("盛り付けた：" + items.map(({ veg }) => veg.ja).join("・"));
+};
+$("gen").onclick = generate;
+for (const id of ["done", "salt", "pep"]) $(id).addEventListener("change", () => dish && arrange(dish.items, +$("done").value, +$("salt").value, +$("pep").value));
+window.__ready = true;   // 確認用
+// ?result=generated/○○.png で、前に作った写真を重ね直して見られる（お金をかけずに試す用）
+const prev = new URLSearchParams(location.search).get("result");
+$("random").click();
+if (prev) {
+  setTimeout(async () => { $("result").src = "/" + prev; await composeOnPlate("/" + prev); status("前に作った写真を重ねた：" + prev); }, 4000);
+}
+</script>
+</body>
+</html>

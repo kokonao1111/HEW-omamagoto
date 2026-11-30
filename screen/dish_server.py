@@ -49,7 +49,8 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE / "generated"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".jpg": "image/jpeg",
          ".png": "image/png", ".md": "text/plain; charset=utf-8", ".hdr": "application/octet-stream",
-         ".gltf": "model/gltf+json", ".bin": "application/octet-stream"}
+         ".gltf": "model/gltf+json", ".bin": "application/octet-stream", ".glb": "model/gltf-binary"}
+FOOD = HERE.parent / "unity" / "Assets" / "Art" / "Models" / "Food"   # /food/… で野菜の GLB を配る（dish_test.html 用）
 OPENAI_MODEL = os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2")
 OPENAI_QUALITY = os.environ.get("OPENAI_IMAGE_QUALITY", "medium")
 OPENAI_API = "https://api.openai.com/v1/images/edits"
@@ -89,7 +90,9 @@ def explain(code, msg):
         return "短い時間に頼みすぎ。少し待ってやり直す"
     if code == 403:
         return "このキーに画像を作る権限がない。キーの権限を「全て」にするか、画像（Images）を「書き込み」にする"
-    if code == 404 or "model" in m:
+    if "background" in m:
+        return "このモデルは透明の背景に対応していない（マゼンタの背景で作って切り抜く方法に自動で切り替わるはず）"
+    if code == 404 or "does not exist" in m or "not found" in m:
         return "モデルが見つからない。OPENAI_IMAGE_MODEL=gpt-image-1 を付けて試す"
     return "上の英文のエラーを見る"
 
@@ -123,10 +126,16 @@ def call_openai(prompt, image_url, key, opts=None):
         "input_fidelity": "high",       # 元の画像（皿の形・ピースの置き方）をなるべく残す
         "n": "1",
     }
+    keyed = False   # True = マゼンタの背景で作ってもらい、こちらで切り抜いて透明にする
     if opts.get("background") == "transparent":
         # 料理だけを切り抜いた形で返してもらう（お客さんの画面の 3D の皿にのせる）。透明は PNG でしか持てない
-        fields.update(background="transparent", output_format="png")
+        fields.update(output_format="png")
         fields.pop("output_compression")
+        if "background" in dropped:
+            fields["prompt"] += KEY_NOTE
+            keyed = True
+        else:
+            fields["background"] = "transparent"
     # モデルによって使えない項目があるので、断られたら減らしてやり直す（覚えておいて、次からは送らない）
     # background は外すと透明にならないので、断られたらそのままエラーにする
     optional = ["input_fidelity", "output_compression", "output_format", "quality"]
@@ -150,19 +159,57 @@ def call_openai(prompt, image_url, key, opts=None):
                 fields.pop(drop)
                 dropped.add(drop)
                 continue
-            if fields["model"] != "gpt-image-1" and e.code in (400, 403, 404) and "model" in msg.lower() and "verif" not in msg.lower():
-                print(f"  {fields['model']} が使えないので gpt-image-1 でやり直す", flush=True)
+            low = msg.lower()
+            if e.code == 400 and fields.get("background") == "transparent" and "background" in low:
+                # gpt-image-2 は透明の背景を作れない（2026-11-30 に確認）。マゼンタの背景で作ってもらい、こちらで抜く
+                print("  このモデルは透明の背景を作れないので、マゼンタの背景で作って切り抜く（次からは最初からこうする）", flush=True)
+                fields.pop("background")
+                fields["prompt"] += KEY_NOTE
+                dropped.add("background")
+                keyed = True
+                continue
+            # モデルそのものが使えないとき（ほかの項目のエラーでは切り替えない。透明の指定などで断られたのを見落とさないように）
+            model_missing = ("does not exist" in low or "not found" in low or "not have access" in low) and "background" not in low
+            if fields["model"] != "gpt-image-1" and e.code in (400, 403, 404) and model_missing and "verif" not in low:
+                print(f"  {fields['model']} が使えない（{msg[:160]}）ので gpt-image-1 でやり直す", flush=True)
                 fields["model"] = "gpt-image-1"
                 continue
             raise RuntimeError(f"OpenAI {e.code}: {msg}\n→ {explain(e.code, msg)}") from None
     data = (res.get("data") or [{}])[0]
     if data.get("b64_json"):
         m = "image/png" if fields.get("output_format", "png") == "png" else "image/jpeg"
-        return f"data:{m};base64,{data['b64_json']}"
-    if data.get("url"):
+        out = f"data:{m};base64,{data['b64_json']}"
+    elif data.get("url"):
         with urllib.request.urlopen(data["url"], timeout=30) as r:
-            return "data:image/png;base64," + base64.b64encode(r.read()).decode()
-    raise RuntimeError("画像が返ってこなかった: " + json.dumps(res)[:300])
+            out = "data:image/png;base64," + base64.b64encode(r.read()).decode()
+    else:
+        raise RuntimeError("画像が返ってこなかった: " + json.dumps(res)[:300])
+    return key_out_magenta(out) if keyed else out
+
+
+# 透明の背景を作れないモデルに頼むときに、指示の最後に足す
+KEY_NOTE = (" IMPORTANT: instead of a transparent background, fill the whole background with a perfectly flat, solid pure magenta "
+            "color (#FF00FF): no gradient, no texture, no shadow or reflection on the background, no other objects. "
+            "Nothing in the food itself should be magenta or pink.")
+
+
+def key_out_magenta(url):
+    """マゼンタ（#FF00FF）の背景を透明にした PNG にする。ふちに残るピンクのにじみも消す（Pillow と numpy を使う）"""
+    import io
+    import numpy as np
+    from PIL import Image
+    _, b64 = split_data_url(url)
+    rgb = np.asarray(Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")).astype(np.float32)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    magenta = (r + b) / 2 - g                       # マゼンタらしさ：背景は約 255、野菜はほぼ 0 以下
+    alpha = np.clip((140 - magenta) / (140 - 60), 0, 1)   # 60 以下は残す・140 以上は消す・あいだは半透明
+    spill = np.clip(magenta, 0, None) * (1 - alpha)       # 半透明のふちに混ざったピンクを引く
+    rgb[..., 0] = np.clip(r - spill, 0, 255)
+    rgb[..., 2] = np.clip(b - spill, 0, 255)
+    rgba = np.dstack([rgb, alpha * 255]).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(rgba, "RGBA").save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 # ---------------- Google（Gemini の画像モデル） ----------------
@@ -235,8 +282,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path in ("", "/"):
             path = "/index.html"
-        f = (HERE / path.lstrip("/")).resolve()
-        if HERE not in f.parents or not f.is_file() or f.suffix not in TYPES or "_raw" in f.name:
+        base = HERE
+        if path.startswith("/food/"):
+            base, path = FOOD, path[len("/food"):]
+        f = (base / path.lstrip("/")).resolve()
+        if base.resolve() not in f.parents or not f.is_file() or f.suffix not in TYPES or "_raw" in f.name:
             return self.reply(404, {"error": "not found"})
         data = f.read_bytes()
         self.send_response(200)
