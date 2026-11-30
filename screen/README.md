@@ -97,6 +97,10 @@ OPENAI_API_KEY=sk-... .venv/bin/python screen/dish_server.py
 # 1 枚だけ作って、速さと仕上がりを確かめる（画面なし。皿の画像を渡す）
 OPENAI_API_KEY=sk-... .venv/bin/python screen/dish_server.py --test --image 皿.jpg
 
+# おもちゃの皿の写真から「料理だけ・背景透明」の写真を作る試し（要件定義書 5.12。お客さんの画面の 3D の皿にのせる形）
+# --quality low/medium/high で速さを比べる。--prompt-file 指示.txt で指示の文を差し替えて試行錯誤できる
+OPENAI_API_KEY=sk-... .venv/bin/python screen/dish_server.py --test --image おもちゃ.jpg --transparent --quality low
+
 # API を使わずに流れだけ試す（撮った皿の画像を 3 秒後にそのまま返す）
 .venv/bin/python screen/dish_server.py --mock
 
@@ -108,6 +112,7 @@ GEMINI_API_KEY=... .venv/bin/python screen/dish_server.py --provider gemini
 - 画質は `OPENAI_IMAGE_QUALITY`（`low` / `medium` / `high`、既定 `medium`）。速さと料金で決める
 - 元の皿の形をなるべく残すため `input_fidelity: high` を付けて頼む。モデルが対応していなければ、外して頼み直す
 - 写真は横長（1536 × 1024）で頼む
+- 画面から送る JSON に `"background": "transparent"`（料理だけ・背景透明の PNG）、`"size"`、`"quality"` を付けると、その作り方で頼む
 - 画面は 45 秒待つ。過ぎたら用意した写真を出す（`index.html?dishwait=30` で変えられる）
 - 画面は `http://localhost:9001/dish` に送る。別の PC で動かすときは `index.html?dish=http://<PC>:9001/dish`
 - 作った写真と指示は `screen/generated/` に保存する（git に入れない）
