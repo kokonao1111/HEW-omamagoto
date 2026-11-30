@@ -87,6 +87,19 @@ namespace Omamagoto.Editor
         public static Material Broccoli => Plain("Broccoli", new Color(0.2f, 0.48f, 0.15f), smoothness: 0.25f);  // つやのない緑
         public static Material VegetableStem => Plain("VegetableStem", new Color(0.55f, 0.68f, 0.35f), smoothness: 0.35f);
 
+        // お客さんの画面（くまのお店。2026-11-30）
+        public static Material CafeWall => Plain("CafeWall", new Color(0.93f, 0.86f, 0.74f), smoothness: 0.15f);       // あたたかいクリーム色のかべ
+        public static Material CafeWainscot => Plain("CafeWainscot", new Color(0.42f, 0.27f, 0.17f), smoothness: 0.45f); // かべの下の木の板
+        public static Material CafeFloor => Textured("CafeFloor", "oak_veneer_01/oak_veneer_01_diff_1k.jpg", "oak_veneer_01/oak_veneer_01_nor_gl_1k.jpg", "oak_veneer_01/oak_veneer_01_mask_1k.png", sizeMeters: 1.2f, smoothness: 0.6f, color: new Color(0.62f, 0.45f, 0.32f));
+        public static Material CafeTable => Plain("CafeTable", new Color(0.36f, 0.22f, 0.13f), smoothness: 0.7f);       // こげ茶の木のテーブル
+        public static Material CafeChair => Plain("CafeChair", new Color(0.55f, 0.36f, 0.22f), smoothness: 0.5f);
+        public static Material TableCloth => Plain("TableCloth", new Color(0.95f, 0.95f, 0.92f), smoothness: 0.1f);     // 白いランチョンマット
+        public static Material IronBlack => Plain("IronBlack", new Color(0.05f, 0.05f, 0.05f), smoothness: 0.5f, metallic: 0.8f);
+        // くまの気持ちのエフェクト（粒の色は ReactionEffects が付けるので、ここは白）
+        public static Material FxHeart => Particle("FxHeart", "generated/fx_heart.png", ParticleBlend.Alpha, Color.white);
+        public static Material FxDrop => Particle("FxDrop", "generated/fx_drop.png", ParticleBlend.Alpha, Color.white);
+        public static Material FxSparkle => Particle("FxSparkle", "generated/fx_sparkle.png", ParticleBlend.Add, Color.white);
+
         // ---------------- 作り方 ----------------
 
         /// <summary>色だけのマテリアル（URP の Lit）</summary>

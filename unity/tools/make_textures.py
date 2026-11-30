@@ -9,6 +9,11 @@
   microwave_display.png  電子レンジの時計の表示（7 セグメントの数字 "12:00"）。光る色の画像
   cast_iron_nor_gl.png   鋳物（五徳）の細かいざらざらの凹凸。1 枚で 100 mm 角
   cast_iron_mask.png     鋳物のなめらかさ（A）。R は金属らしさ
+  （お客さんの画面。2026-11-30）
+  speech_bubble.png      ふきだし（白、こげ茶のふち、下にしっぽ）
+  fx_heart.png           ハート（白。色は粒の色でつける）
+  fx_drop.png            汗のしずく（白）
+  fx_sparkle.png         きらきら（4 本の光の星。白）
 
 動かし方（unity フォルダーで）:
   uv run --with pillow --with numpy python tools/make_textures.py
@@ -176,6 +181,59 @@ def microwave_display() -> None:
     save("microwave_display.png", glow[..., None] * color)
 
 
+def draw_smooth(size: tuple, draw_fn, scale: int = 4) -> Image.Image:
+    """大きく描いてから小さくする（ふちをなめらかに）"""
+    from PIL import ImageDraw
+    big = Image.new("RGBA", (size[0] * scale, size[1] * scale), (0, 0, 0, 0))
+    draw_fn(ImageDraw.Draw(big), scale)
+    return big.resize(size, Image.LANCZOS)
+
+
+def speech_bubble() -> None:
+    """ふきだし：角の丸い四角と、左下のしっぽ。白で、こげ茶のふち（こげ茶で描いてから、内側を白で描く）"""
+    width, height = 512, 400
+    brown, white = (74, 46, 30, 255), (255, 255, 255, 255)
+
+    def paint(draw, s):
+        def sc(points):
+            return [(x * s, y * s) for x, y in points]
+        draw.rounded_rectangle([16 * s, 16 * s, (width - 16) * s, 310 * s], radius=90 * s, fill=brown)
+        draw.polygon(sc([(160, 296), (250, 296), (140, 392)]), fill=brown)
+        draw.rounded_rectangle([25 * s, 25 * s, (width - 25) * s, 301 * s], radius=81 * s, fill=white)
+        draw.polygon(sc([(171, 290), (234, 290), (157, 372)]), fill=white)
+
+    image = np.array(draw_smooth((width, height), paint)).astype(np.float32) / 255
+    save("speech_bubble.png", image)
+
+
+def fx_shapes() -> None:
+    """エフェクトの粒の形（白。色は粒の色でつける）：ハート・しずく・きらきら"""
+    size = 128
+
+    def heart(draw, s):
+        # 2 つの丸と、下へとがった三角
+        r = 30 * s
+        draw.ellipse([22 * s, 24 * s, 22 * s + 2 * r, 24 * s + 2 * r], fill=(255, 255, 255, 255))
+        draw.ellipse([46 * s, 24 * s, 46 * s + 2 * r, 24 * s + 2 * r], fill=(255, 255, 255, 255))
+        draw.polygon([(25 * s, 66 * s), (103 * s, 66 * s), (64 * s, 112 * s)], fill=(255, 255, 255, 255))
+
+    def drop(draw, s):
+        # 下が丸く、上がとがったしずく
+        draw.ellipse([34 * s, 52 * s, 94 * s, 112 * s], fill=(255, 255, 255, 255))
+        draw.polygon([(36 * s, 76 * s), (92 * s, 76 * s), (64 * s, 12 * s)], fill=(255, 255, 255, 255))
+
+    save("fx_heart.png", np.array(draw_smooth((size, size), heart)).astype(np.float32) / 255)
+    save("fx_drop.png", np.array(draw_smooth((size, size), drop)).astype(np.float32) / 255)
+
+    # きらきら：4 本の細い光（真ん中ほど明るい）
+    x, y = grid(size, size)
+    dx, dy = np.abs(x - 0.5), np.abs(y - 0.5)
+    star = np.maximum(np.clip(1 - dx / 0.04 - dy / 0.45, 0, 1), np.clip(1 - dy / 0.04 - dx / 0.45, 0, 1))
+    glow = np.clip(1 - np.hypot(dx, dy) / 0.18, 0, 1) ** 2
+    alpha = np.clip(star + glow, 0, 1)[..., None]
+    save("fx_sparkle.png", np.concatenate([np.ones((size, size, 3)), alpha], axis=2))
+
+
 def cast_iron() -> None:
     """鋳物の、砂を固めたような細かいざらざら。凹凸（法線）と、なめらかさ"""
     size = 512                                      # 100 mm 角
@@ -193,6 +251,8 @@ def cast_iron() -> None:
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
+    speech_bubble()
+    fx_shapes()
     flame_gas()
     steam_puff()
     grain()

@@ -14,7 +14,8 @@ namespace Omamagoto.Testing
     ///   A       まな板のピースをフライパンに入れる（add）
     ///   S / P   塩 / こしょうを振る（season。0.5 g ずつ）
     ///   0〜3    火の強さ（fire。0=切、1=弱、2=中、3=強）
-    ///   Enter   提供（serve）
+    ///   Enter   提供（serve。80 点・good）
+    ///   F5〜F7  提供して、お客さんの感想を試す（F5 = 92 点 good・F6 = 60 点 bland・F7 = 35 点 too_salty）
     ///   M       電子レンジの扉を開ける / 閉める（door）
     ///   V       野菜のテスト（マウスでコンロの野菜を動かす。VegetableTestSender がする）
     ///   R       リセット（サーバーにつながっていれば、サーバーに頼む）
@@ -91,6 +92,10 @@ namespace Omamagoto.Testing
                 StopDemo();
                 sender.Serve(80, "good");
             }
+            // お客さんの感想を試す（喜ぶ・普通・顔をしかめる）
+            if (keyboard.f5Key.wasPressedThisFrame) { StopDemo(); sender.Serve(92, "good"); }
+            if (keyboard.f6Key.wasPressedThisFrame) { StopDemo(); sender.Serve(60, "bland"); }
+            if (keyboard.f7Key.wasPressedThisFrame) { StopDemo(); sender.Serve(35, "too_salty"); }
 
             if (keyboard.mKey.wasPressedThisFrame) { StopDemo(); sender.Door(!doorOpen); }
             if (keyboard.rKey.wasPressedThisFrame)
