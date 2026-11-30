@@ -8,6 +8,8 @@
 | `Art/Textures/oak_veneer_01/` | Oak Veneer 01 | Jenelle van Heerden | https://polyhaven.com/a/oak_veneer_01 | CC0 |
 | `Art/Textures/tiles133b/` | Tiles 133 B | ambientCG | https://ambientcg.com/a/Tiles133B | CC0 |
 | `Art/Textures/generated/` | 白い人工大理石・白いタイル・ステンレスのヘアライン・ガスの炎・湯気・塩こしょうの粒・電子レンジの網目と時計の表示・鋳物のざらざら | このチーム（Python で作った） | — | チームの自作 |
+| `ThirdParty/EzySlice/` | EzySlice（メッシュ切断のライブラリ。ソースと LICENSE だけ。改造なし。コミット `073efdcaf595a25f1086bdc5b7a23335a80a6755`） | David Arayan | https://github.com/DavidArayan/ezy-slice | MIT |
+| `ThirdParty/LibTessDotNet/` | LibTessDotNet（多角形を三角形に分けるライブラリ。ソースと LICENSE.txt だけ。改造なし。コミット `bdc0b0f94904dd94c3edfb2c25aa358695276e09`） | Remi Gillig（元は SGI の GLU テッセレーター） | https://github.com/speps/LibTessDotNet | SGI Free Software License B 2.0 |
 | `Art/Models/Food/`（8 種類・16 本） | 野菜 8 種類（ピーマン・にんじん・ブロッコリー・とうがらし・なす・はくさい・たまねぎ・とうもろこし）の丸ごと版と縦二分割版 | このチーム | — | チームの自作 |
 
 - `oak_veneer_01_mask_1k.png` は、Poly Haven のざらつきの画像（Rough）から作った（なめらかさ = 1 − ざらつき）
