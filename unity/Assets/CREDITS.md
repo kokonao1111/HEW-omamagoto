@@ -14,3 +14,4 @@
 - `tiles133b_mask_2k.png` も、ambientCG のざらつきの画像（Roughness）から作った（`unity/tools/rough_to_mask.py`）
 - 炎・湯気・粒・網目・時計の表示・鋳物の画像は `unity/tools/make_textures.py` で作り直せる
 - キッチンの台・家電・道具・包丁・にんじん（仮）の形は、スクリプトで作っている（`Assets/Scripts/Kitchen/`、`Assets/Scripts/Editor/`）。外の 3D モデルは使っていない
+- くまのお客さんの骨（リグ）と座る動き（`Art/Characters/GuestBear/Rigged/`）は、Mixamo（Adobe）の自動リグとアニメーション。Mixamo の利用条件で、作品に無料で使える
