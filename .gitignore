@@ -28,3 +28,6 @@ screen/dish_test.log
 
 # カメラの道具が確認用に保存した映像（git に入れない）
 camera/captures/
+
+# 起動の仕組み（tools/launcher.py）のログ
+logs/

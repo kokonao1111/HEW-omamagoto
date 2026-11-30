@@ -1,0 +1,52 @@
+# 展示用 PC で、全部をまとめて起動するための設定（tools/launcher.py が読む）
+#
+#   Mac     : .venv/bin/python tools/launcher.py
+#   Windows : .venv\Scripts\python tools\launcher.py
+#
+# - [[service]] を上から順に起動する。落ちたら自動で起動し直す（要件定義書 7 章「10 秒以内に再起動」）
+# - cmd は Mac 用、cmd_windows は Windows 用（無ければ cmd を使う）。パスはリポジトリの直下から
+# - "{python}" は、このランチャーを動かしている Python（.venv の Python）に置き換わる
+# - wait_port：起動したあと、このポートが開くまで待ってから次へ進む
+# - enabled = false のものは起動しない。決まったら true にする
+
+[settings]
+restart_delay = 2        # 落ちてから起動し直すまでの秒数（何度も落ちるときは、だんだん長くする。最大 10 秒）
+log_dir = "logs/launcher"
+
+# 1. サーバー（Go）。センサーと BLE、カメラと画面と WebSocket でつながる
+[[service]]
+name = "server"
+enabled = true
+cwd = "server"
+# 実行ファイル（go build . で作る）があればそれを、無ければ go run . で動かす
+cmd = ["./omamagoto-server"]
+cmd_windows = ["omamagoto-server.exe"]
+fallback = ["go", "run", "."]
+wait_port = 9000
+
+# 2. 料理の写真のサーバー（OpenAI の API キーが要る。起動のときに聞く）
+[[service]]
+name = "dish"
+enabled = true
+cmd = ["{python}", "screen/dish_server.py"]
+require_env = ["OPENAI_API_KEY"]
+wait_port = 9001
+
+# 3. カメラ（まな板）。カメラの置き方・番号が決まったら直して true にする
+[[service]]
+name = "camera-board"
+enabled = false
+cmd = ["{python}", "camera/main.py", "--camera", "0", "--server", "ws://localhost:9000/camera"]
+
+# 4. 電子レンジの扉（試し）。今の door_watch.py は 9000 番で仮のサーバーになるので、本物のサーバーと同時には動かせない
+[[service]]
+name = "camera-door"
+enabled = false
+cmd = ["{python}", "camera/door_watch.py"]
+
+# 5. 画面（Unity でビルドしたアプリ）。ビルドしたら場所を書いて true にする
+[[service]]
+name = "unity"
+enabled = false
+cmd = ["unity/Build/Omamagoto.app/Contents/MacOS/Omamagoto"]
+cmd_windows = ["unity\\Build\\Omamagoto.exe"]
