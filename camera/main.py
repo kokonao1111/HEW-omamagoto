@@ -257,7 +257,9 @@ def main():
         timing["野菜"] = time.time() - t0
         t0 = time.time()
         if frame_index % 5 == 0:  # フライパンは、ほとんど動かないので 5 回に 1 回
-            pan = pan_finder(frame, region=table_region(calib), now=now)
+            # 学習モデルが見つけた野菜・包丁は、フライパンとまちがえない（こい緑のピーマンを選んでいた。12-01）
+            boxes = [(d.x1, d.y1, d.x2, d.y2) for d in list(dets) + list(veg)]
+            pan = pan_finder(frame, region=table_region(calib), now=now, exclude=boxes)
         timing["鍋"] = time.time() - t0
         on_board = [d for d in veg if calib.is_default or calib.zone_of(d.center) == "board"]
         if on_board:

@@ -14,6 +14,7 @@ namespace Omamagoto.Testing
     ///   A       まな板のピースをフライパンに入れる（add）
     ///   S / P   塩 / こしょうを振る（season。0.5 g ずつ）
     ///   0〜3    火の強さ（fire。0=切、1=弱、2=中、3=強）
+    ///   ↑ / ↓  押している間、コンロのつまみを右回りに回す（強く）/ 左回りに戻す（弱く）。fire に角度 angle を付けて送る（回した分だけ火が強くなる）
     ///   Enter   提供（serve。80 点・good）
     ///   F5〜F7  提供して、お客さんの感想を試す（F5 = 92 点 good・F6 = 60 点 bland・F7 = 35 点 too_salty）
     ///   M       電子レンジの扉を開ける / 閉める（door）
@@ -26,6 +27,8 @@ namespace Omamagoto.Testing
     public class KeyboardEventSender : MonoBehaviour
     {
         const float GramsPerShake = 0.5f;
+        const float KnobDegreesPerSecond = 90;  // ↑↓ でつまみを回す速さ
+        const float KnobSendInterval = 1f / 15; // つまみの角度を送る間（秒）
 
         EventRouter router;
         ServerConnection connection;
@@ -38,6 +41,9 @@ namespace Omamagoto.Testing
         float saltTotalGrams;
         float pepperTotalGrams;
         bool doorOpen;
+        float knobDegrees;      // ↑↓・ボタンで回しているつまみの角度（「消」から右回り）
+        float knobSentDegrees;  // 最後に送った角度
+        float knobSentTime = -1;
 
         void Awake()
         {
@@ -54,6 +60,7 @@ namespace Omamagoto.Testing
             router.OnSeason += RememberSeason;
             router.OnReset += RememberReset;
             router.OnDoor += RememberDoor;
+            router.OnFire += RememberFire;
         }
 
         void OnDisable()
@@ -63,6 +70,7 @@ namespace Omamagoto.Testing
             router.OnSeason -= RememberSeason;
             router.OnReset -= RememberReset;
             router.OnDoor -= RememberDoor;
+            router.OnFire -= RememberFire;
         }
 
         void Update()
@@ -88,6 +96,7 @@ namespace Omamagoto.Testing
             if (keyboard.digit1Key.wasPressedThisFrame) Fire(1);
             if (keyboard.digit2Key.wasPressedThisFrame) Fire(2);
             if (keyboard.digit3Key.wasPressedThisFrame) Fire(3);
+            HoldKnob(keyboard);
 
             // 採点はサーバーがする。ここではテスト用に決まった点数を出す
             if (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame) Serve(80, "good");
@@ -145,6 +154,34 @@ namespace Omamagoto.Testing
         /// <summary>火の強さ（fire。0=切、1=弱、2=中、3=強）</summary>
         public void Fire(int level) { StopDemo(); sender.Fire(level); }
 
+        /// <summary>つまみを degrees だけ回す（+ で強く＝右回り、- で弱く＝左回り）。角度を付けた fire を送る（テストのボタン用）</summary>
+        public void TurnKnobBy(float degrees)
+        {
+            StopDemo();
+            knobDegrees = Mathf.Clamp(knobDegrees + degrees, 0, Kitchen.GasBurnerShape.KnobMaxDegrees);
+            SendKnob();
+        }
+
+        /// <summary>↑ / ↓ を押している間、つまみを回して、角度を送る（送りすぎないように 1 秒に 15 回まで。離したら最後の角度を送る）</summary>
+        void HoldKnob(Keyboard keyboard)
+        {
+            float direction = (keyboard.upArrowKey.isPressed ? 1 : 0) - (keyboard.downArrowKey.isPressed ? 1 : 0);
+            if (direction != 0)
+            {
+                StopDemo();
+                knobDegrees = Mathf.Clamp(knobDegrees + direction * KnobDegreesPerSecond * Time.deltaTime, 0, Kitchen.GasBurnerShape.KnobMaxDegrees);
+            }
+            bool released = keyboard.upArrowKey.wasReleasedThisFrame || keyboard.downArrowKey.wasReleasedThisFrame;
+            if (!Mathf.Approximately(knobDegrees, knobSentDegrees) && (Time.unscaledTime - knobSentTime >= KnobSendInterval || released)) SendKnob();
+        }
+
+        void SendKnob()
+        {
+            knobSentDegrees = knobDegrees;
+            knobSentTime = Time.unscaledTime;
+            sender.FireAngle(Mathf.Round(knobDegrees));
+        }
+
         /// <summary>提供（serve）。点数とひとことを決めて出す（お客さんの感想を試す）</summary>
         public void Serve(int score, string comment) { StopDemo(); sender.Serve(score, comment); }
 
@@ -193,6 +230,15 @@ namespace Omamagoto.Testing
             if (e.Item == "pepper") pepperTotalGrams = e.TotalGrams.Value;
         }
 
+        /// <summary>火の強さが届いたら、↑↓ のつまみもその角度にする（数字キー・サーバーのあとから続けて回せるように）</summary>
+        void RememberFire(ScreenEvent e)
+        {
+            if (e.Angle != null) knobDegrees = Mathf.Abs(e.Angle.Value);
+            else if (e.Level != null) knobDegrees = Kitchen.GasBurnerShape.KnobDegrees[Mathf.Clamp(e.Level.Value, 0, 3)];
+            else return;
+            knobSentDegrees = knobDegrees;
+        }
+
         void RememberDoor(ScreenEvent e)
         {
             if (e.Open != null) doorOpen = e.Open.Value;
@@ -205,6 +251,8 @@ namespace Omamagoto.Testing
             saltTotalGrams = 0;
             pepperTotalGrams = 0;
             doorOpen = false;
+            knobDegrees = 0;
+            knobSentDegrees = 0;
         }
     }
 }

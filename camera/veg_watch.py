@@ -387,7 +387,7 @@ def main():
             items.append({"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)})
         sender.send({"event": "items", "zone": "stove", "items": items})  # 見つけるたびに送る
         # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）。今は窓に出すだけ
-        pan = pan_finder(frame)
+        pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
 
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)

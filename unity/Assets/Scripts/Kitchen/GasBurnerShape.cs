@@ -16,9 +16,47 @@ namespace Omamagoto.Kitchen
         public const int PortCount = 32;
 
         /// <summary>
-        /// 火の強さ 0〜3（切・弱・中・強）ごとの、つまみを回す角度（度。前から見て左回り）。
-        /// 昔のガステーブルと同じく、左へ回すと「強」で火がつき、さらに回すと弱くなる
+        /// つまみの「消」の向き（2026-12-01 ユーザーと決めた）：前から見て 3 時（右）。そこから右回り（時計回り）に回すほど、火が強くなる。
+        /// つまみの形は、持ち手の白い印が真上を向くように作ってあるので、これだけ回した所を「消」にする（Unity の Z 回転は、前から見て左回りが +）
         /// </summary>
-        public static readonly float[] KnobDegrees = { 0, 150, 120, 90 };
+        public const float KnobOffDegrees = -90;
+
+        /// <summary>火を強くするときに回す向き：-1 = 前から見て右回り（時計回り）。ユーザーと決めた（はじめ左回りにしたが、右回りに直した）</summary>
+        public const float KnobTurnSign = -1;
+
+        /// <summary>
+        /// 火の強さ 0〜3（切・弱・中・強）が始まる、つまみの角度（度。「消」から前から見て右回り）。
+        /// 本物のつまみ（device/ の KnobDetector）の境目と同じ（30 度で弱火がつき、75 度で中、120 度で強）。
+        /// 前は昔のガステーブルのように「消が真上、左へ回すと強で火がつき、さらに回すと弱くなる」だった
+        /// </summary>
+        public static readonly float[] KnobDegrees = { 0, 30, 75, 120 };
+
+        /// <summary>つまみがいちばん回る角度（度。「消」から）</summary>
+        public const float KnobMaxDegrees = 180;
+
+        /// <summary>
+        /// つまみの角度（度）のときの炎の大きさ（0〜3 の小数）。30 度より手前は消えている。
+        /// 30 度で弱火（1）がつき、そこから回した分だけなめらかに強くなって、120 度で強火（3）
+        /// </summary>
+        public static float FlameAtAngle(float degrees)
+        {
+            if (degrees < KnobDegrees[1]) return 0;
+            for (int level = 1; level < KnobDegrees.Length - 1; level++)
+            {
+                if (degrees < KnobDegrees[level + 1])
+                {
+                    return level + (degrees - KnobDegrees[level]) / (KnobDegrees[level + 1] - KnobDegrees[level]);
+                }
+            }
+            return KnobDegrees.Length - 1;
+        }
+
+        /// <summary>つまみの角度（度）のときの、火の強さの段階（0=切・1=弱・2=中・3=強）</summary>
+        public static int LevelAtAngle(float degrees)
+        {
+            int level = 0;
+            while (level < KnobDegrees.Length - 1 && degrees >= KnobDegrees[level + 1]) level++;
+            return level;
+        }
     }
 }

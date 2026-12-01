@@ -8,6 +8,9 @@ namespace Omamagoto.Kitchen
     /// ガスコンロの右のバーナー（フライパンをのせる方）。
     ///
     /// - fire：火の強さ（0=切、1=弱、2=中、3=強）に合わせて、炎口から青い炎を出す。前のつまみが、その強さの所まで回る
+    ///   （「消」は 3 時の向き。右回りに回すほど強い。GasBurnerShape.KnobDegrees）。
+    ///   angle（つまみの角度。度）も届いたら、本物のコンロのように、つまみをその角度まで回し、回した分だけ炎をなめらかに強くする
+    ///   （30 度で弱火がつき、120 度で強火。GasBurnerShape.FlameAtAngle）。2026-12-01
     /// - 火がついた瞬間は、炎と光がボッと大きくなってから、元の大きさにもどる
     /// - reset：火を消す
     ///
@@ -64,7 +67,9 @@ namespace Omamagoto.Kitchen
         Transform[] flames;
         Transform[] sideFlames;
         Light flameLight;
-        float knobAngle;
+        float knobAngle;      // つまみの今の角度（「消」から右回り）
+        float targetKnob;     // つまみの角度の目標
+        float targetFlame;    // 炎の大きさの目標（0〜3 の小数。angle が来ないときは Level と同じ）
         float secondsSinceIgnition = float.PositiveInfinity;
 
         /// <summary>火がついた瞬間（切 → 弱・中・強）</summary>
@@ -76,7 +81,7 @@ namespace Omamagoto.Kitchen
         /// <summary>今の火の強さ（0〜3。イベントで届いた値）</summary>
         public int Level { get; private set; }
 
-        /// <summary>炎の大きさ（0〜3。Level に向かって、なめらかに変わる）</summary>
+        /// <summary>炎の大きさ（0〜3 の小数。つまみの角度・Level に向かって、なめらかに変わる）。フライパンの温まり方に使う</summary>
         public float Flame { get; private set; }
 
         /// <summary>炎が見えているか</summary>
@@ -113,13 +118,28 @@ namespace Omamagoto.Kitchen
 
         void HandleFire(ScreenEvent e)
         {
+            if (e.Angle != null)
+            {
+                // つまみの角度が届いた：その角度まで回し、回した分だけの炎にする
+                float degrees = Mathf.Clamp(Mathf.Abs(e.Angle.Value), 0, GasBurnerShape.KnobMaxDegrees);
+                int level = e.Level != null ? Mathf.Clamp(e.Level.Value, 0, 3) : GasBurnerShape.LevelAtAngle(degrees);
+                targetKnob = degrees;
+                targetFlame = level == 0 ? 0 : Mathf.Max(1, GasBurnerShape.FlameAtAngle(degrees));
+                SetLevel(level);
+                return;
+            }
             if (e.Level == null) return;
-            SetLevel(Mathf.Clamp(e.Level.Value, 0, 3));
+            int next = Mathf.Clamp(e.Level.Value, 0, 3);
+            targetKnob = GasBurnerShape.KnobDegrees[next];
+            targetFlame = next;
+            SetLevel(next);
         }
 
         /// <summary>reset：最初からやり直すので、炎もすぐ消す（つまみで消したときのように、ゆっくり小さくしない）</summary>
         void HandleReset(ScreenEvent e)
         {
+            targetKnob = 0;
+            targetFlame = 0;
             SetLevel(0);
             Flame = 0;
             secondsSinceIgnition = float.PositiveInfinity;
@@ -133,7 +153,7 @@ namespace Omamagoto.Kitchen
             Level = next;
             if (ignite)
             {
-                Flame = next;
+                Flame = targetFlame > 0 ? targetFlame : next;
                 secondsSinceIgnition = 0;
                 Ignited?.Invoke();
             }
@@ -143,16 +163,16 @@ namespace Omamagoto.Kitchen
         void Update()
         {
             float k = 1 - Mathf.Exp(-Time.deltaTime / changeSeconds);
-            Flame = Mathf.Lerp(Flame, Level, k);
-            if (Level == 0 && Flame < 0.05f) Flame = 0;
+            Flame = Mathf.Lerp(Flame, targetFlame, k);
+            if (targetFlame <= 0 && Flame < 0.05f) Flame = 0;
             secondsSinceIgnition += Time.deltaTime;
 
             float turn = 1 - Mathf.Exp(-Time.deltaTime / (knobTurnSeconds / 3));
-            knobAngle = Mathf.LerpAngle(knobAngle, GasBurnerShape.KnobDegrees[Level], turn);
+            knobAngle = Mathf.Lerp(knobAngle, targetKnob, turn); // 0〜180 度なので、ふつうに近づける（LerpAngle だと 180 度で逆に回る）
             Apply();
         }
 
-        /// <summary>つまみの今の角度（度。前から見て左回り）</summary>
+        /// <summary>つまみの今の角度（度。「消」＝3 時の向きから、前から見て右回り）</summary>
         public float KnobAngle => knobAngle;
 
         /// <summary>今の炎の大きさを、炎・光・つまみに映す</summary>
@@ -166,7 +186,7 @@ namespace Omamagoto.Kitchen
             flameLight.intensity = lightIntensity * Flame / 3 * boost * (0.9f + 0.1f * Mathf.PerlinNoise(Time.time * 12f, 0));
             flameLight.enabled = Flame > 0.01f;
 
-            if (knob != null) knob.localRotation = Quaternion.Euler(0, 0, knobAngle);
+            if (knob != null) knob.localRotation = Quaternion.Euler(0, 0, GasBurnerShape.KnobOffDegrees + GasBurnerShape.KnobTurnSign * knobAngle);
         }
 
         /// <summary>炎の長さ・太さ（mm）を、炎の 1 つずつに映す。1 つずつ、ちがう速さで少しゆれる</summary>

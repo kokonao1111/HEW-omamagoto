@@ -108,6 +108,9 @@ namespace Omamagoto.Testing
             Add("火", "弱（1）", () => keyboard.Fire(1));
             Add("火", "中（2）", () => keyboard.Fire(2));
             Add("火", "強（3）", () => keyboard.Fire(3));
+            // つまみを少しずつ回す（本物のように、回した分だけ強くなる。↑↓ キーでも回せる）
+            Add("火", "つまみ 強く（↑）", () => keyboard.TurnKnobBy(15));
+            Add("火", "つまみ 弱く（↓）", () => keyboard.TurnKnobBy(-15));
 
             if (vegetables != null)
             {

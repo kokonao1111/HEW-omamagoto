@@ -103,6 +103,8 @@ namespace Omamagoto.Kitchen
         public IReadOnlyList<Transform> Halves => halves;
         /// <summary>まな板の上の野菜の入れ物（テスト用）</summary>
         public Transform Root => wholeRoot;
+        /// <summary>割れた半分・かけらが、開いている（離れている）途中か（テスト用）</summary>
+        public bool IsOpening => openProgress < 1;
         /// <summary>別スレッドで切っている途中か（テスト用）</summary>
         public bool IsSlicing => slicingCount > 0;
         /// <summary>最後に切った刃の向き（まな板の上の水平な向き。決まった向きで割ったときは null。テスト用）</summary>

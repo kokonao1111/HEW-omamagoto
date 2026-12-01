@@ -12,6 +12,10 @@ namespace Omamagoto.Tests
     /// <summary>ServerConnection が、サーバーと正しくやり取りするか（にせサーバーを相手に）</summary>
     public class ServerConnectionTests
     {
+        // はじめてつなぐときの待ち時間（秒）。再生を始めてすぐの 1 回目は、つなぐ準備に時間がかかって 3 秒の時間切れになり、
+        // 1 秒待ってつなぎ直すことがある（2026-12-01、全部のテストを流したときに、クラスの最初のテストだけ失敗した）。本番は自動でつなぎ直すので困らない
+        const float FirstConnectSeconds = 12;
+
         const string Hello = "{\"device\":\"screen\",\"event\":\"hello\"}";
         const string Reset = "{\"event\":\"reset\"}";
 
@@ -58,7 +62,7 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator つながったらhelloを送る()
         {
-            yield return Wait.Until(() => server.Received.Count > 0, 5, "hello が届かない");
+            yield return Wait.Until(() => server.Received.Count > 0, FirstConnectSeconds, "hello が届かない");
 
             Assert.AreEqual(Hello, server.Received[0]);
             Assert.IsTrue(connection.IsConnected);
@@ -68,7 +72,7 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator サーバーのイベントを受け取り_重複と壊れたJSONは捨てる()
         {
-            yield return Wait.Until(() => server.HasClient && connection.IsConnected, 5, "つながらない");
+            yield return Wait.Until(() => server.HasClient && connection.IsConnected, FirstConnectSeconds, "つながらない");
             LogAssert.Expect(LogType.Warning, new Regex("読めない JSON"));
 
             server.SendAsync(ServerMessage(1, "\"event\":\"fire\",\"level\":2"));
@@ -87,7 +91,7 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator リセットをサーバーに送る()
         {
-            yield return Wait.Until(() => server.Received.Count > 0, 5, "hello が届かない");
+            yield return Wait.Until(() => server.Received.Count > 0, FirstConnectSeconds, "hello が届かない");
 
             Assert.IsTrue(connection.SendReset());
 
@@ -97,7 +101,7 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator 切れたらつなぎ直し_seqを1から受け付ける()
         {
-            yield return Wait.Until(() => server.HasClient && connection.IsConnected, 5, "つながらない");
+            yield return Wait.Until(() => server.HasClient && connection.IsConnected, FirstConnectSeconds, "つながらない");
             server.SendAsync(ServerMessage(5, "\"event\":\"cut\",\"item\":\"carrot\",\"count\":2"));
             yield return Wait.Until(() => received.Count == 1, 5, "1 件目が届かない");
 
@@ -106,7 +110,7 @@ namespace Omamagoto.Tests
             yield return Wait.Until(() => connection.State == ConnectionState.Reconnecting, 5, "「再接続中」にならない");
 
             // 自動でつなぎ直して、もう一度 hello を送ってくる
-            yield return Wait.Until(() => server.ConnectionCount == 2 && server.HasClient && connection.IsConnected, 10, "つなぎ直さない");
+            yield return Wait.Until(() => server.ConnectionCount == 2 && server.HasClient && connection.IsConnected, FirstConnectSeconds + 5, "つなぎ直さない");
             yield return Wait.Until(() => server.Received.FindAll(m => m == Hello).Count == 2, 5, "2 回目の hello が届かない");
 
             // 起動し直したサーバーは seq を 1 から数える。前の 5 より小さくても受け付ける

@@ -130,8 +130,8 @@ namespace Omamagoto.Tests
             Assert.IsTrue(view.IsCut);
             Assert.AreEqual(2, view.Halves.Count);
 
-            // 開き終わるまで（0.35 秒で開く。全部のテストを続けて流すとフレームがおそくなるので、よゆうを持って待つ）
-            yield return Wait.RealSeconds(1.2f);
+            // 開き終わるまで待つ（秒数で待つと、全部のテストを流したときの最初の重いフレームで、開き終わる前に測ってしまった）
+            yield return Wait.Until(() => !view.IsOpening, 5, "開き終わらない");
             Bounds front = BoundsOf(view.Halves[0]), back = BoundsOf(view.Halves[1]);
             foreach (var half in new[] { front, back })
             {
@@ -203,7 +203,7 @@ namespace Omamagoto.Tests
         IEnumerator WaitSliced()
         {
             yield return Wait.Until(() => view.IsCut && !view.IsSlicing && view.Halves.Count == 2, 5, "切り終わらない");
-            yield return Wait.RealSeconds(0.6f); // 離れ終わるまで
+            yield return Wait.Until(() => !view.IsOpening, 5, "離れ終わらない");
         }
 
         [UnityTest]

@@ -64,7 +64,7 @@ namespace Omamagoto.Testing
                 case EventNames.Cut: return $"ピース {e.Count} 個";
                 case EventNames.Add: return $"{e.Zone} に {e.Count} 個";
                 case EventNames.Season: return $"{e.Item} {e.AmountGrams} g（合計 {e.TotalGrams} g）";
-                case EventNames.Fire: return $"火 {e.Level}";
+                case EventNames.Fire: return e.Angle != null ? $"火 {e.Level}（つまみ {e.Angle:0} 度）" : $"火 {e.Level}";
                 case EventNames.Serve: return $"{e.Score} 点 {e.Comment}";
                 case EventNames.Position: return e.Visible == false ? $"{e.Item} 見えなくなった" : $"{e.Item} ({e.X}, {e.Y})";
                 default: return "";
