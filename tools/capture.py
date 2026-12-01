@@ -33,6 +33,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "dataset" / "raw"
+sys.path.insert(0, str(ROOT / "camera"))
+from camera_source import open_or_exit, source_name  # noqa: E402
 BACKGROUND = "_background"
 
 # 日本語を画面に描くためのフォント（無ければ英語で描く）
@@ -66,7 +68,7 @@ def draw_text(img, text, xy, color=(255, 255, 255), big=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("classes", nargs="+", help="クラス名（フォルダ名になる）")
-    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--camera", default="0", help="カメラの番号か、映像の URL（スマホのカメラアプリなど）")
     ap.add_argument("--seconds", type=float, default=5.0, help="1回の連写時間（秒）")
     ap.add_argument("--fps", type=float, default=5.0, help="連写の枚数/秒")
     ap.add_argument("--countdown", type=float, default=3.0, help="連写前のカウントダウン（秒）")
@@ -75,20 +77,15 @@ def main():
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args()
 
-    backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
-    cap = cv2.VideoCapture(args.camera, backend)
-    if not cap.isOpened():
-        raise SystemExit(f"カメラ {args.camera} を開けません")
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))  # 大きさを決めてから（逆だと Windows で効かない）
+    # カメラ（番号）・URL を開く（Windows・Mac のどちらでも。camera/camera_source.py。2026-12-01）
+    cap = open_or_exit(args.camera, args.width, args.height)
 
     cls_idx = 0
     counts = {c: len(list((RAW / c).glob("*.jpg"))) if (RAW / c).exists() else 0 for c in args.classes + [BACKGROUND]}
     burst = None  # {"cls", "start", "end", "next", "n"}
     countdown_until = None
     interval = 1.0 / args.fps
-    session = f"cam{args.camera}_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    session = f"cam{source_name(args.camera)}_" + datetime.now().strftime("%Y%m%d_%H%M%S")
     notice_until = 0.0  # B で背景を撮ったあと、しばらく画面に知らせる
     auto_queue = []  # A キーで自動で撮る、残りのクラス（番号）
 

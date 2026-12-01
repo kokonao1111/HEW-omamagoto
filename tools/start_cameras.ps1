@@ -8,11 +8,14 @@
 #   3. コンロの野菜     camera\veg_watch.py   --camera 2          （にんじん・ピーマン・レタス・ブロッコリー・フライパン）
 # そのあと Unity で再生すると、自動でつながる。
 #
-# センターのカメラがないとき（2026-12-01）：
-#   .\tools\start_cameras.ps1 -Center 1
-#   カメラ 1（扉のカメラ）をセンターの位置に置いて、センターの道具（main.py）を --camera 1 で動かす。
-#   扉の道具は動かさず、代わりに camera\relay_server.py が Unity への仮のサーバーになる。
-#   位置合わせはカメラごとに別（camera\config\calib_cam1.json）。はじめてのときは、センターの窓で c を押して 4 隅をクリックする
+# カメラを選ぶ（2026-12-01）：番号でも、映像の URL（スマホのカメラアプリなど）でもよい。none なら、その道具は動かさない
+#   .\tools\start_cameras.ps1 -Door 1 -Center 3 -Veg 2      # ふだん（書かなければこの番号）
+#   .\tools\start_cameras.ps1 -Door none -Center 2 -Veg 1   # 扉を見ないとき（12-01 夕方の置き方）
+#   .\tools\start_cameras.ps1 -Center 1                     # センターがないとき、扉のカメラ 1 をセンターの位置に置いて使う
+#   .\tools\start_cameras.ps1 -Door none -Center 2 -Veg 1 -Side 4   # 真横のカメラ（iPhone など）も使う。振り下ろしは真横から送る
+#   扉を動かさないとき（none、またはセンターと同じカメラ）は、camera\relay_server.py が Unity への仮のサーバーになる。
+#   番号とカメラの対応は tools\list_cameras.py で調べる。位置合わせはカメラごとに別（camera\config\calib_cam<番号>.json）
+# Mac では tools/start_cameras.sh（使い方は同じ）
 #
 # 順番が大事：USB の通り道が足りないと、3 台目のカメラが開けない（あとから開くカメラが、はじめに重い形式で開こうとするため）。
 # この順番なら 3 台とも開けた（12-01 に確かめた）。それでも開けなかった道具は、少し待って 3 回までやり直す。
@@ -20,7 +23,10 @@
 # 止めるときは、それぞれのカメラの窓で q。出力は logs\launcher\ に残る。
 
 param(
-    [int]$Center = 3  # センターの道具に使うカメラの番号（3 = ふだん。1 = 扉のカメラを代わりに使う）
+    [string]$Door = "1",    # 扉のカメラ（none = 扉を見ない）
+    [string]$Center = "3",  # センター（まな板）のカメラ
+    [string]$Veg = "2",     # コンロのカメラ（none = コンロを見ない）
+    [string]$Side = "none"  # 真横のカメラ（camera\side_watch.py。振り下ろしを見る。none = 使わない）
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -50,10 +56,10 @@ function Start-Tool($name, $arguments, $waitSeconds) {
 
 # 1. 扉（サーバーを兼ねる）。9000 番が開くまで待つ。
 #    カメラ 1 をセンターに使うときは、扉の道具は動かさず、サーバーだけの道具を動かす
-if ($Center -eq 1) {
+if ($Door -eq "none" -or $Door -eq $Center -or $Door -eq $Veg) {
     $serverStarted = Start-Tool "relay" @("camera\relay_server.py") 3
 } else {
-    $serverStarted = Start-Tool "door" @("camera\door_watch.py", "--camera", "1", "--tape") 5
+    $serverStarted = Start-Tool "door" @("camera\door_watch.py", "--camera", "$Door", "--tape") 5
 }
 if ($serverStarted) {
     for ($i = 0; $i -lt 40; $i++) {
@@ -62,7 +68,17 @@ if ($serverStarted) {
     }
 }
 # 2. センター（学習モデルの読み込みに時間がかかる）
-Start-Tool "center" @("camera\main.py", "--camera", "$Center", "--server", "ws://localhost:9000/camera", "--snapshot", "camera\captures") 20 | Out-Null
+if ($Center -ne "none") {
+    $centerArgs = @("camera\main.py", "--camera", "$Center", "--server", "ws://localhost:9000/camera", "--snapshot", "camera\captures")
+    if ($Side -ne "none") { $centerArgs += "--no-swing" }  # 振り下ろしは真横のカメラだけが送る
+    Start-Tool "center" $centerArgs 20 | Out-Null
+}
 # 3. コンロの野菜
-Start-Tool "veg" @("camera\veg_watch.py", "--camera", "2") 15 | Out-Null
+if ($Veg -ne "none") {
+    Start-Tool "veg" @("camera\veg_watch.py", "--camera", "$Veg") 15 | Out-Null
+}
+# 4. 真横（振り下ろし）
+if ($Side -ne "none") {
+    Start-Tool "side" @("camera\side_watch.py", "--camera", "$Side", "--server", "ws://localhost:9000/camera", "--snapshot", "camera\captures") 15 | Out-Null
+}
 Write-Host "全部起動した。Unity で再生すると、つながる"

@@ -1,0 +1,11 @@
+{
+  "imgsz": 640,
+  "classes": [
+    "broccoli",
+    "carrot",
+    "knife",
+    "lettuce",
+    "pepper"
+  ],
+  "base": "yolov8n.pt"
+}

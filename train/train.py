@@ -23,6 +23,8 @@ def main():
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--workers", type=int, default=2,
+                    help="写真を読みこむ係の数。多いとメモリを使う（12-01、8 のままだと、Unity を開いたままのパソコンでメモリが足りずに止まった）")
     ap.add_argument("--device", default=None, help="mps / cpu / 0 …（省略時は自動）")
     ap.add_argument("--export-only", action="store_true")
     ap.add_argument("--out", default="best", help="書き出す名前（models/<名前>.onnx と <名前>.json）。2026-12-01 に足した。"
@@ -45,6 +47,7 @@ def main():
             epochs=args.epochs,
             imgsz=args.imgsz,
             batch=args.batch,
+            workers=args.workers,
             device=device,
             project=str(RUNS),
             name=args.out,

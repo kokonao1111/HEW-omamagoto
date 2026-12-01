@@ -41,7 +41,9 @@ from alignment import CameraAlignment, transform_points  # noqa: E402
 from door_watch import draw_text_lines  # noqa: E402
 import util  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
-from pan_detect import PanFinder  # noqa: E402
+from pan_detect import IN_PAN, PanFinder, pan_distance  # noqa: E402
+from camera_source import open_or_exit  # noqa: E402
+from color_check import Steady, keep_right_colors  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "camera" / "config" / "veg_stove.json"
@@ -53,6 +55,38 @@ CORNER_NAMES = ["左手前", "右手前", "右奥", "左奥"]
 STOVE_Y, STOVE_DEPTH = 20, 300
 # Unity のフライパンの真ん中（コンロのあたりの位置。1 口なので左右の真ん中、奥行きの真ん中。StoveAreaToWorld と同じ決め方）
 PAN_CENTER = (0.5, (STOVE_Y + STOVE_DEPTH / 2) / (STOVE_Y + STOVE_DEPTH))
+# Unity のコンロの横幅とフライパンの半径（mm。KitchenLayout.StoveWidth・PanRadius と同じ）
+STOVE_WIDTH, PAN_RADIUS = 230, 90
+
+
+def pan_relative_uv(point, pan, mapping):
+    """
+    見つけたフライパン（だ円）を目印にして、映像の点を Unity のコンロの位置 (u, v) にする（2026-12-01）。
+    点を「フライパンの真ん中から、ふちを 1 とした位置」にしてから、Unity のフライパン（真ん中・半径 PAN_RADIUS）に当てはめる。
+    コンロの 4 隅がずれていても（カメラを置き直した など）、フライパンの中の野菜は画面でもフライパンの中に出る。
+    向き（映像の右・下が、コンロのどちらか）だけは、今の mapping（向き・4 隅）から決める
+    """
+    cx, cy = pan.center
+    t = np.deg2rad(pan.angle)
+    dx, dy = point[0] - cx, point[1] - cy
+    # だ円の向きにそろえて、ふちが 1 になるように割り、元の向きに戻す（映像の向きのまま、フライパンのふち＝1）
+    x = (dx * np.cos(t) + dy * np.sin(t)) / max(pan.axes[0] / 2, 1e-3)
+    y = (-dx * np.sin(t) + dy * np.cos(t)) / max(pan.axes[1] / 2, 1e-3)
+    nx, ny = x * np.cos(t) - y * np.sin(t), x * np.sin(t) + y * np.cos(t)
+    # 映像の右・下が、コンロの上でどちら向きか（mapping を、フライパンの真ん中のまわりで少しだけ動かして調べる）
+    step = 5.0
+    u0, v0 = mapping.to_stove_raw((cx, cy))
+    ux, vx = mapping.to_stove_raw((cx + step, cy))
+    uy, vy = mapping.to_stove_raw((cx, cy + step))
+    jacobian = np.array([[(ux - u0) * STOVE_WIDTH, (uy - u0) * STOVE_WIDTH],
+                         [(vx - v0) * STOVE_DEPTH, (vy - v0) * STOVE_DEPTH]])
+    # 向きだけを取り出す（大きさ・ゆがみは捨てる。回転と裏返しだけの 2x2）
+    left, _, right = np.linalg.svd(jacobian)
+    turn = left @ right
+    ox, oy = turn @ np.array([nx, ny]) * PAN_RADIUS
+    u = (STOVE_WIDTH / 2 + ox) / STOVE_WIDTH
+    v = (STOVE_Y + STOVE_DEPTH / 2 + oy) / (STOVE_Y + STOVE_DEPTH)
+    return float(u), float(v)
 COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255), "lettuce": (120, 255, 160)}
 KITCHEN_MODEL = ROOT / "models" / "kitchen.onnx"  # 包丁と野菜を 1 つで見るモデル（2026-12-01）。あればこれを使う
 NOT_ITEMS = {"knife", "包丁", "野菜"}  # 野菜でないクラス（items に入れない）
@@ -287,15 +321,9 @@ def follow_in_background(mapping, frame, busy):
 
 
 # ======================== 画面 ========================
-def open_camera(index, width, height):
-    backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
-    cap = cv2.VideoCapture(index, backend)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)  # 大きさを先に決めてから MJPG にする（逆だと Windows で遅い）
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    if not cap.isOpened():
-        raise SystemExit(f"カメラ {index} を開けません")
-    return cap
+def open_camera(source, width, height):
+    """カメラ（番号）・URL を開く（Windows・Mac のどちらでも。camera_source.py。2026-12-01）"""
+    return open_or_exit(source, width, height)
 
 
 def follow_status(mapping):
@@ -335,7 +363,9 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
 
 def main():
     ap = argparse.ArgumentParser(description="カメラで見つけたピーマン・ブロッコリーを、Unity のコンロの上に出す（試し用）")
-    ap.add_argument("--camera", type=int, default=2)
+    ap.add_argument("--camera", default="2", help="カメラの番号か、映像の URL")
+    ap.add_argument("--no-pan-anchor", action="store_true",
+                    help="フライパンを目印にしない（前のとおり、4 隅・向きだけで位置を決める）")
     ap.add_argument("--model", default=str(KITCHEN_MODEL if KITCHEN_MODEL.exists() else ROOT / "models" / "test_green.onnx"))
     ap.add_argument("--conf", type=float, default=0.4)
     ap.add_argument("--per-kind", type=int, default=1, help="野菜の種類ごとに出す数（いちばん自信のある物から）。はじめはピーマン 1 つ・ブロッコリー 1 つ")
@@ -350,6 +380,7 @@ def main():
     print("学習モデル:", list(detector.names.values()), detector.device)
     mapping = StoveMapping((args.width, args.height))
     pan_finder = PanFinder()  # 黒いフライパンを、色と形で見つける（学習モデルにはまだない。2026-12-01）
+    steady = Steady(frames=2)  # 野菜は、続けて 2 回見えたときだけ使う（一瞬だけのまちがいを捨てる）
     sender = CameraSender(args.server)
 
     window = f"vegetable camera {args.camera}"
@@ -380,14 +411,20 @@ def main():
         if frame_number >= 15 and time.time() - last_follow > FOLLOW_SECONDS:
             follow_in_background(mapping, frame, following)
             last_follow = time.time()
-        detections = best_per_kind([d for d in detector(frame) if d.cls not in NOT_ITEMS], args.per_kind)
+        # 色が合わない枠は捨てる（フライパンの持ち手を一瞬ピーマンとまちがえた。12-01）
+        detections = best_per_kind([d for d in steady(keep_right_colors(frame, detector(frame))) if d.cls not in NOT_ITEMS], args.per_kind)
+        # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）
+        pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
         items = []
+        if pan is not None and not args.no_pan_anchor:
+            # フライパンの外（まな板のはし など）に写った野菜は、センターのカメラ（main.py）の受け持ちなので送らない。
+            # 送ると、同じ野菜が Unity のまな板とコンロの両方に出た（12-01）
+            detections = [d for d in detections if pan_distance(pan, d.center) < IN_PAN]
         for d in detections:
-            u, v = mapping.to_stove(d.center)
+            # フライパンが見えていれば、フライパンを目印にする（フライパンの中の野菜は、画面でもフライパンの中に出る。12-01）
+            u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and not args.no_pan_anchor else mapping.to_stove(d.center)
             items.append({"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)})
         sender.send({"event": "items", "zone": "stove", "items": items})  # 見つけるたびに送る
-        # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）。今は窓に出すだけ
-        pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
 
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)

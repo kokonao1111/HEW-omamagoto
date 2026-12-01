@@ -69,12 +69,16 @@ def background_reference(bg_dir: Path, max_side: int):
 CLASS_COLORS = {
     # カメラ 3（中央）は明るく写るので、にんじんが赤っぽく白っぽい（色相 0〜3・彩度 130 くらい）。手のはだは色相 171〜177 なので分けられる
     "carrot": {"core": [(5, 18, 170, 255, 120, 255), (0, 6, 110, 255, 120, 255)], "extra": [(35, 80, 120, 255, 60, 255)]},  # 葉（緑）もくっつける
-    "pepper": {"core": [(80, 90, 150, 255, 40, 145)], "extra": []},
+    # 12-01 夕方：センターをカメラ 2（前と別の置き場所）にしたら、ピーマンは黄色っぽく暗く（色相 71〜80・彩度 127〜188・明るさ 56〜80）、
+    # 包丁の刃は色がうすく暗く（色相 89〜94・彩度 129〜187・明るさ 97〜119）写ったので、その範囲を足した（前の範囲も残す）
+    "pepper": {"core": [(80, 90, 150, 255, 40, 145), (68, 88, 110, 255, 35, 110)], "extra": []},
     "lettuce": {"core": [(40, 82, 100, 255, 150, 255)], "extra": []},
-    "knife": {"core": [(90, 100, 200, 255, 100, 255)], "extra": [(18, 35, 150, 255, 150, 255)]},  # 黄色い柄もくっつける
+    "knife": {"core": [(90, 100, 200, 255, 100, 255), (88, 98, 110, 255, 85, 140), (83, 92, 65, 255, 55, 120)], "extra": [(12, 35, 150, 255, 110, 255)]},  # 3 つ目はかげの刃。黄色い柄もくっつける
 }
 COLOR_WORK = (640, 360)  # 色を調べる大きさ
 COLOR_MIN_AREA = 250     # これより小さい色の塊は、ないものとする（COLOR_WORK の画素）
+# 包丁は、立てて横から見ると刃が細い線にしか写らないので、小さくても使う（12-01 夕方）
+COLOR_MIN_AREA_BY_CLASS = {"knife": 60}
 OTHER_LIMIT = 0.3        # ほかのクラスの色が、このクラスの色のこの割合より多い写真は使わない（物を置きまちがえた写真）
 
 
@@ -99,7 +103,7 @@ def color_box(img: np.ndarray, cls_name: str):
         return "none", None
     biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     area = stats[biggest, cv2.CC_STAT_AREA]
-    if area < COLOR_MIN_AREA:
+    if area < COLOR_MIN_AREA_BY_CLASS.get(cls_name, COLOR_MIN_AREA):
         return "none", None
     x, y, bw, bh = stats[biggest, :4]
     # ほかのクラスの色が大きく写っていたら使わない（ラベルのない物が写っていると、それを「背景」と覚えてしまう）。
@@ -108,9 +112,18 @@ def color_box(img: np.ndarray, cls_name: str):
     pad = max(12, int(0.3 * max(bw, bh)))
     away[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad] = 0
     for other, other_rule in CLASS_COLORS.items():
-        if other != cls_name and cv2.countNonZero(color_mask(hsv, other_rule["core"]) & away) > OTHER_LIMIT * area:
+        # ほかの物の色は、いちばん目の範囲だけで数える（にんじんの 2 つ目の赤っぽい範囲は、手のはだも入ってしまい、
+        # 手で持ったピーマンの写真を「まざった」として捨てていた。12-01 夕方）
+        if other != cls_name and cv2.countNonZero(color_mask(hsv, other_rule["core"][:1]) & away) > OTHER_LIMIT * area:
             return "mixed", None
     box = [x, y, x + bw, y + bh]
+    # 包丁：かげの刃の色（3 つ目の範囲）はフライパンのふちにも出るので、そばに黄色い柄か、はっきりした刃の色（1・2 つ目）が
+    # なければ使わない（包丁が写っていない写真で、フライパンのふちに枠が付いた。12-01 夕方）
+    if cls_name == "knife":
+        sure = color_mask(hsv, rule["core"][:2] + rule["extra"])
+        pad = 12
+        if cv2.countNonZero(sure[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad]) < 25:
+            return "none", None
     # 葉・柄など、すぐとなりにある別の色の部分もくっつける
     if rule["extra"]:
         extra = color_mask(hsv, rule["extra"])
@@ -122,6 +135,12 @@ def color_box(img: np.ndarray, cls_name: str):
             if s2[i, cv2.CC_STAT_AREA] >= 40:
                 ex, ey, ew, eh = s2[i, :4]
                 box = [min(box[0], ex), min(box[1], ey), max(box[2], ex + ew), max(box[3], ey + eh)]
+    # 映像のはしにくっついた小さな枠は使わない（はしに少しだけ写った物・フライパンのふちのかげ。12-01 夕方に見つけた。
+    # 前に撮った写真にも、左上の角に小さなまちがいの枠があった）
+    cw, ch = COLOR_WORK
+    at_edge = box[0] <= 2 or box[1] <= 2 or box[2] >= cw - 2 or box[3] >= ch - 2
+    if at_edge and (box[2] - box[0]) * (box[3] - box[1]) < 0.01 * cw * ch:
+        return "none", None
     sx, sy = w / COLOR_WORK[0], h / COLOR_WORK[1]
     return "ok", (int(box[0] * sx), int(box[1] * sy), int(box[2] * sx), int(box[3] * sy))
 

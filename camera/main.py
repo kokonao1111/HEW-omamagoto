@@ -35,11 +35,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from board_follow import BoardFollower  # noqa: E402
 from calibration import Calibration  # noqa: E402
+from camera_source import open_or_exit, source_name  # noqa: E402
+from color_check import Steady, keep_right_colors  # noqa: E402
 from detect import Detector, HandDetector  # noqa: E402
 from knife_angle import knife_ends  # noqa: E402
 from logic import GameLogic  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
-from pan_detect import PanFinder  # noqa: E402
+from pan_detect import IN_PAN, PanFinder, pan_distance  # noqa: E402
 from swing_detect import SwingDetector  # noqa: E402
 from sender import Sender  # noqa: E402
 import util  # noqa: E402
@@ -53,19 +55,8 @@ DEFAULT_COLOR = (90, 220, 60)
 
 
 def open_source(src, width, height):
-    if isinstance(src, str) and not src.isdigit():
-        cap = cv2.VideoCapture(src)
-    else:
-        backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
-        cap = cv2.VideoCapture(int(src), backend)
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-        # 圧縮（MJPG）で受け取る（door_watch.py・veg_watch.py と同じ。大きさを先に決めてから）。
-        # 圧縮なし（YUY2）だと、USB の通り道を多く使って、ほかのカメラが開けなくなる（2026-12-01、3 台つないで確かめた）
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    if not cap.isOpened():
-        raise SystemExit(f"入力を開けません: {src}")
-    return cap
+    """カメラ（番号）・URL・動画ファイルを開く（Windows・Mac のどちらでも。camera_source.py。2026-12-01）"""
+    return open_or_exit(src, width, height)
 
 
 KNIFE_NAMES = ("包丁", "knife")
@@ -132,7 +123,7 @@ def table_region(calib, grow=1.2):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--camera", default="0", help="カメラの番号か、映像の URL（スマホのカメラアプリなど）")
     ap.add_argument("--source", default=None, help="動画/画像ファイル（指定するとカメラの代わりに使う）")
     ap.add_argument("--model", default=str(KITCHEN_MODEL if KITCHEN_MODEL.exists() else ROOT / "models" / "best.onnx"))
     ap.add_argument("--conf", type=float, default=0.4)
@@ -146,6 +137,8 @@ def main():
     ap.add_argument("--veg-model", default=None, help="ピーマン・ブロッコリーの学習モデル（GPU で動かす）。"
                     "省略すると、--model が野菜も見るモデルなら使わない（なければ models/test_green.onnx）")
     ap.add_argument("--veg-conf", type=float, default=0.4)
+    ap.add_argument("--no-swing", action="store_true",
+                    help="振り下ろし（swing）を送らない。真横のカメラ（side_watch.py）が送るとき（2 回数えないように。12-01）")
     ap.add_argument("--snapshot", default=None, help="このフォルダに 2 秒ごとに画面のスクリーンショット cam<N>.jpg を保存する（確認用）")
     args = ap.parse_args()
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
@@ -156,9 +149,10 @@ def main():
     if not ok:
         raise SystemExit("最初のフレームが読めません")
     h, w = frame.shape[:2]
-    calib_path = Path(args.calib) if args.calib else ROOT / "camera" / "config" / f"calib_cam{args.camera}.json"
+    calib_path = Path(args.calib) if args.calib else ROOT / "camera" / "config" / f"calib_cam{source_name(args.camera)}.json"
     calib = Calibration(calib_path, (w, h))
     follower = BoardFollower(calib, calib_path)  # カメラが少し動いたら、4 隅を自動でずらす
+    steady = Steady(frames=2)
     follower.start(frame)
     detector = Detector(args.model, args.conf) if args.cpu else GpuDetector(args.model, args.conf)
     # 包丁のモデルが野菜も見るなら（kitchen.onnx）、野菜は同じ結果から取る
@@ -212,6 +206,8 @@ def main():
             crop = (max(0, min(xs) - cw * m), max(0, min(ys) - ch * m), min(w, max(xs) + cw * m), min(h, max(ys) + ch * m))
         t0 = time.time()
         dets = detector(frame, crop)
+        dets = keep_right_colors(frame, dets)  # 色が合わない枠を捨てる（フライパンの持ち手を一瞬ピーマンとまちがえた。12-01）
+        dets = steady(dets)                     # 野菜は、続けて 2 回見えたときだけ使う（一瞬だけのまちがいを捨てる。包丁はすぐ使う）
         timing["包丁"] = time.time() - t0
         t0 = time.time()
         if hands and frame_index % 2 == 0:
@@ -243,7 +239,7 @@ def main():
         point, source = swing_point(dets, hand_list, swing_last)
         if point is not None and not calib.is_default and calib.zone_of(point) != "board":
             point = None  # まな板の外の動きは数えない
-        if swing.update(point, now, source or "knife"):
+        if swing.update(point, now, source or "knife") and not args.no_swing:
             sender.send({"event": "swing", "item": "knife"})
             recent.append(f"{time.strftime('%H:%M:%S')} swing（振り下ろし）")
         swing_last = point
@@ -262,6 +258,14 @@ def main():
             pan = pan_finder(frame, region=table_region(calib), now=now, exclude=boxes)
         timing["鍋"] = time.time() - t0
         on_board = [d for d in veg if calib.is_default or calib.zone_of(d.center) == "board"]
+        # フライパンの中に見える野菜は、コンロのカメラ（veg_watch.py）の受け持ちなので送らない。
+        # 送ると、同じ野菜が Unity のまな板とフライパンの両方に出た（12-01）
+        if pan is not None:
+            on_board = [d for d in on_board if pan_distance(pan, d.center) >= IN_PAN]
+        if calib.is_default:
+            # 位置合わせがまだのときは、映像のはしで切れている野菜は送らない（たいてい、まな板の外。
+            # 左はしに少し写ったフライパンの中のレタスを、まな板の野菜として送っていた。12-01）。位置合わせ（c）をすれば、まな板の 4 隅の中だけになる
+            on_board = [d for d in on_board if d.x1 > 3 and d.y1 > 3 and d.x2 < w - 3 and d.y2 < h - 3]
         if on_board:
             d = max(on_board, key=lambda d: d.conf)  # Unity のまな板には 1 つだけ出るので、いちばん自信のある物
             u, v = calib.to_board(d.center)
@@ -319,12 +323,12 @@ def main():
         if calib.is_default:
             texts.append(("キャリブレーション未設定（c キー）", (8, h * VIEW_SCALE - 28), (60, 210, 255), 17))
         view = draw_texts(view, texts)
-        cv2.imshow(f"camera {args.camera}", view)
+        cv2.imshow(f"camera {source_name(args.camera)}", view)
         last_draw = time.time() - t_draw  # 表示にかかった時間（次の回に窓に出す）
         if args.snapshot and now - snap_t > 2:
             snap_t = now
             Path(args.snapshot).mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(Path(args.snapshot) / f"cam{args.camera}.jpg"), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            cv2.imwrite(str(Path(args.snapshot) / f"cam{source_name(args.camera)}.jpg"), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
 
         key = cv2.waitKey(1) & 0xFF
         if key in (ord("q"), 27):

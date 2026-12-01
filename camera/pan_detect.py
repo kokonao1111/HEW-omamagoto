@@ -57,6 +57,19 @@ def ellipse_fit_score(contour, center, axes, angle, size, margin=3):
     return float(np.mean(error < 0.08))
 
 
+def pan_distance(pan, point):
+    """点が、フライパン（だ円）の真ん中から、ふちを 1 としてどれだけ離れているか（1 より小さければ中）"""
+    cx, cy = pan.center
+    t = np.deg2rad(pan.angle)
+    dx, dy = point[0] - cx, point[1] - cy
+    x = (dx * np.cos(t) + dy * np.sin(t)) / max(pan.axes[0] / 2, 1e-3)
+    y = (-dx * np.sin(t) + dy * np.cos(t)) / max(pan.axes[1] / 2, 1e-3)
+    return float(np.hypot(x, y))
+
+
+IN_PAN = 1.1  # pan_distance がこれより小さければ「フライパンの中」（ふちにかかった物もふくむ）
+
+
 def covered(box, boxes):
     """box（x1, y1, x2, y2）の EXCLUDE_COVER より多くが、boxes のどれかに入っているか"""
     x1, y1, x2, y2 = box

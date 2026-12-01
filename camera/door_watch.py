@@ -47,6 +47,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import util  # noqa: E402
 from alignment import CameraAlignment, transform_points  # noqa: E402
+from camera_source import open_or_exit, source_name  # noqa: E402
 from util import draw_lines  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -694,16 +695,9 @@ class ScreenServer:
 
 
 # ======================== 画面 ========================
-def open_camera(index, width, height):
-    backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
-    cap = cv2.VideoCapture(index, backend)
-    # 大きさを先に決めてから MJPG にする（順番が逆だと Windows では効かず、1 秒に 5 枚しか来ない）
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    if not cap.isOpened():
-        raise SystemExit(f"カメラ {index} を開けません")
-    return cap
+def open_camera(source, width, height):
+    """カメラ（番号）・URL を開く（Windows・Mac のどちらでも。camera_source.py。2026-12-01）"""
+    return open_or_exit(source, width, height)
 
 
 def draw(frame, door, server, carrot, loading, clicks, clicking):
@@ -798,7 +792,7 @@ class SendLimiter:
 # ======================== 本体 ========================
 def main():
     ap = argparse.ArgumentParser(description="電子レンジの扉の角度をカメラで見て、Unity に送る（試し用）")
-    ap.add_argument("--camera", type=int, default=2)
+    ap.add_argument("--camera", default="2", help="カメラの番号か、映像の URL")
     ap.add_argument("--port", type=int, default=9000)
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
@@ -810,7 +804,7 @@ def main():
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
 
     cap = open_camera(args.camera, args.width, args.height)
-    door = DoorAngle(args.camera, args.open_degrees, tape=args.tape)
+    door = DoorAngle(source_name(args.camera), args.open_degrees, tape=args.tape)
     server = ScreenServer(args.port)
     limiter = SendLimiter()
     misses = MissRecorder()

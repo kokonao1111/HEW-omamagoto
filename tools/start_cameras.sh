@@ -4,6 +4,7 @@
 #   ./tools/start_cameras.sh                                 # 扉 1・センター 3・コンロ 2（書かなければこの番号）
 #   ./tools/start_cameras.sh --door none --center 0 --veg 1   # 扉を見ないとき
 #   ./tools/start_cameras.sh --center 1                       # センターがないとき、扉のカメラ 1 をセンターの位置に置いて使う
+#   ./tools/start_cameras.sh --door none --center 0 --veg 1 --side 2   # 真横のカメラ（iPhone の連係カメラなど）も使う
 #
 # カメラは番号でも、映像の URL（スマホのカメラアプリなど）でもよい。none なら、その道具は動かさない。
 # Mac では iPhone の「連係カメラ」も番号のカメラとして見える。番号とカメラの対応は tools/list_cameras.py で調べる。
@@ -19,13 +20,15 @@ set -u
 DOOR=1
 CENTER=3
 VEG=2
+SIDE=none
 while [ $# -gt 0 ]; do
   case "$1" in
     --door) DOOR="$2"; shift 2 ;;
     --center) CENTER="$2"; shift 2 ;;
     --veg) VEG="$2"; shift 2 ;;
+    --side) SIDE="$2"; shift 2 ;;
     -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
-    *) echo "わからない指定：$1（--door・--center・--veg）"; exit 1 ;;
+    *) echo "わからない指定：$1（--door・--center・--veg・--side）"; exit 1 ;;
   esac
 done
 
@@ -70,10 +73,18 @@ if [ "$started" = 1 ]; then
 fi
 # 2. センター（学習モデルの読み込みに時間がかかる）
 if [ "$CENTER" != "none" ]; then
-  start_tool center 20 camera/main.py --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures
+  if [ "$SIDE" != "none" ]; then
+    start_tool center 20 camera/main.py --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures --no-swing  # 振り下ろしは真横だけ
+  else
+    start_tool center 20 camera/main.py --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures
+  fi
 fi
 # 3. コンロの野菜
 if [ "$VEG" != "none" ]; then
   start_tool veg 15 camera/veg_watch.py --camera "$VEG"
+fi
+# 4. 真横（振り下ろし）
+if [ "$SIDE" != "none" ]; then
+  start_tool side 15 camera/side_watch.py --camera "$SIDE" --server ws://localhost:9000/camera --snapshot camera/captures
 fi
 echo "全部起動した。Unity で再生すると、つながる"
