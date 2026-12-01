@@ -38,6 +38,8 @@ namespace Omamagoto.Kitchen
             public GameObject halves;
             [Tooltip("丸ごと版を横に寝かせる（長い野菜。モデルは立った向きで入っている）")]
             public bool lieDown;
+            [Tooltip("この野菜だけの大きさの倍率（0 なら 1）。代わりのモデルを使う野菜を、おもちゃの大きさに合わせる（レタス＝白菜のモデル）")]
+            public float scale;
         }
 
         [SerializeField] EventRouter router;
@@ -342,7 +344,7 @@ namespace Omamagoto.Kitchen
             isCut = false;
             openProgress = 1;
 
-            wholeRoot.localScale = Vector3.one * modelScale;
+            wholeRoot.localScale = Vector3.one * modelScale * (found.Value.scale > 0 ? found.Value.scale : 1);
             wholeRoot.position = targetPosition;
             wholeRoot.rotation = Quaternion.Euler(0, targetYaw, 0);
             var whole = Instantiate(found.Value.whole, wholeRoot, false).transform;

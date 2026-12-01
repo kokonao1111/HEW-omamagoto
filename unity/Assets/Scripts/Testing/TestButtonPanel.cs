@@ -34,6 +34,7 @@ namespace Omamagoto.Testing
         static Rect panelScreenRect;
 
         KeyboardEventSender keyboard;
+        Kitchen.BoardVegetableView board;
         VegetableTestSender vegetables;
         readonly List<Button> buttons = new List<Button>();
         bool visible;
@@ -193,7 +194,13 @@ namespace Omamagoto.Testing
         /// <summary>見出し。今の様子もそえる（まな板の野菜・扉）</summary>
         string GroupTitle(string group)
         {
-            if (group == "まな板" && vegetables != null) return $"{group}（今のせている野菜：{vegetables.BoardVegetable}）";
+            if (group == "まな板")
+            {
+                // 今まな板に出ている野菜（カメラから届いた物もふくむ。前はボタンの道具が覚えている野菜を出していて、画面とちがった）
+                if (board == null) board = FindFirstObjectByType<Kitchen.BoardVegetableView>();
+                string shown = board != null ? board.Item : vegetables != null ? vegetables.BoardVegetable : null;
+                return $"{group}（今のせている野菜：{shown ?? "なし"}）";
+            }
             if (group == "コンロの野菜" && vegetables != null) return $"{group}（{(vegetables.IsTesting ? "テスト中・ドラッグで動かす・右クリックで消す" : "止まっている")}）";
             if (group == "そのほか") return $"{group}（扉：{(keyboard.DoorOpen ? "開いている" : "閉まっている")}）";
             return group;

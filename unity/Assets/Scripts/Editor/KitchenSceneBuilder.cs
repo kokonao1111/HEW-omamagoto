@@ -165,6 +165,7 @@ namespace Omamagoto.Editor
                 entry.FindPropertyRelative("item").stringValue = item;
                 entry.FindPropertyRelative("model").objectReferenceValue = model;
                 entry.FindPropertyRelative("lieDown").boolValue = lieDown;
+                entry.FindPropertyRelative("scale").floatValue = SizeOf(item);
             }
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
@@ -220,9 +221,16 @@ namespace Omamagoto.Editor
                 entry.FindPropertyRelative("whole").objectReferenceValue = wholeModel;
                 entry.FindPropertyRelative("halves").objectReferenceValue = LoadVegetable(folder, halves);
                 entry.FindPropertyRelative("lieDown").boolValue = lieDown;
+                entry.FindPropertyRelative("scale").floatValue = SizeOf(item);
             }
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
+
+        /// <summary>
+        /// 野菜ごとの大きさの倍率。レタスは白菜のモデルで代わりに出すので、おもちゃのレタス（8 cm くらい）に合わせて小さくする
+        /// （そのままだとフライパンからはみ出した。2026-12-01）
+        /// </summary>
+        static float SizeOf(string item) => item == "lettuce" ? 0.5f : 1f;
 
         /// <summary>にんじん（仮。野菜はチームで作ったモデルに入れかえる予定）</summary>
         static void BuildCarrot(Transform parent, EventRouter router, PanView pan)

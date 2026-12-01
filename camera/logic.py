@@ -86,8 +86,10 @@ class GameLogic:
             voted = self._majority()
             for (zone, item), n in voted.items():
                 prev = self.confirmed.get((zone, item), 0)
-                # 0→1 は「置いた」なので切断ではない。1→2 のように増えたときだけ切断
-                if zone == "board" and prev >= 1 and n > prev:
+                # 0→1 は「置いた」なので切断ではない。1→2 のように増えたときだけ切断。
+                # 0→2 のように、はじめから 2 つ以上見えたときは「切ってある物を置いた」として切断にする
+                # （おもちゃは野菜ごとに 1 つなので、同じ野菜が 2 つ見えたら、切ってある。12-01：画面だけ丸ごとのままだった）
+                if zone == "board" and n > prev and (prev >= 1 or n >= 2):
                     events.append({"event": "cut", "item": item, "count": n})
                 if zone in ("pan", "plate") and n > prev:
                     # まな板の上の同じ物が、そのぶん減ったときだけ「入れた」（12-01）。
