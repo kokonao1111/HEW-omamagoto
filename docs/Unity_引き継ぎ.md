@@ -49,7 +49,7 @@
 | `swing` | 包丁がトンと振り下ろされる | `KnifeView` |
 | `cut` | 最初の 1 回で、にんじんが一気に輪切りになって、バラッと転がる | `CarrotView` |
 | `add`（pan / plate） | ピースが山なりに飛んで、フライパン（または皿）に入る。数に合わせて一部だけも動かせる | `CarrotView`・`Flight`・`PanView` |
-| `fire` | 青い炎・炎の光。**画面のつまみが火の強さの所まで回る**。フライパンが温まり、ピースが焼けて色が変わる（強火のままだとこげる）。湯気・ピースが跳ねる | `GasBurnerView`・`PanView`・`CookablePiece` |
+| `fire` | 青い炎・炎の光。**画面のつまみが火の強さの所まで回る**。中火・強火は炎がフライパンの横に上がる。火がつく瞬間はボッと大きくなる。左下に「弱火・中火・強火」と目盛り。音（カチカチ・ボッ・ゴー・カチッ。コードで作った音）。フライパンが温まり、ピースが焼けて色が変わる（強火のままだとこげる）。湯気・ピースが跳ねる | `GasBurnerView`・`FireLevelHud`・`FireSound`・`PanView`・`CookablePiece` |
 | `season` | 塩・こしょうの入れ物がフライパンの上へ飛んで、さかさまに振る。粒が落ちてピースにのる | `ShakerView`・`KitchenParticles` |
 | `serve` | フライパンの中身が皿に移る | `PanView` |
 | `door`（仮。2026-11-17） | 電子レンジの扉が、届いた角度（`angle`）まで開く・閉まる | `MicrowaveDoorView` |
