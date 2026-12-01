@@ -4,6 +4,7 @@ Web カメラ → YOLO で野菜・包丁を検出 → 手検出 → まな板�
 2026-12-01：センターのカメラ用に、ピーマン・ブロッコリー（models/test_green.onnx。GPU）と、黒いフライパン（pan_detect.py。色と形）も見る。
   まな板の上のピーマン・ブロッコリーは、いちばん自信のある 1 つを position（item: pepper / broccoli）で送る（Unity のまな板に出る）。
   フライパンは、今は窓に出すだけ。
+  包丁の向き（ななめも）は、枠の中の刃・柄の色から測る（knife_angle.py。Unity は当てた向きで野菜を切る）。
   包丁を振り下ろした瞬間に swing を送る（swing_detect.py）。速さが要るので、包丁の学習モデルも GPU で動かす（--cpu で前のとおり）。
   models/kitchen.onnx（包丁・にんじん・ピーマン・レタス・ブロッコリーを 1 つで見るモデル）があれば、それだけを使う（野菜を別のモデルで見ない分、速い）。
   そのときは、野菜の位置は「まな板の上でいちばん自信のある 1 つ」だけを送る（GameLogic の野菜の位置は送らない。切る・入れるの数は GameLogic が数える）
@@ -31,6 +32,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration import Calibration  # noqa: E402
 from detect import Detector, HandDetector  # noqa: E402
+from knife_angle import knife_ends  # noqa: E402
 from logic import GameLogic  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
@@ -211,6 +213,10 @@ def main():
         elif not hands:
             hand_list = []
         timing["手"] = time.time() - t0
+        # 包丁の本当の向き（ななめも）を、枠の中の色から測る。測れたら d.ends = (刃先, 柄)。GameLogic がこれを送る
+        for d in dets:
+            if d.cls in KNIFE_NAMES:
+                d.ends = knife_ends(frame, d, hand_list)
         events = logic.update(dets, hand_list, calib, now)
 
         for ev in events:
@@ -268,6 +274,10 @@ def main():
         for d in dets:
             color = COLORS.get(d.cls, DEFAULT_COLOR)
             cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 2)
+            if getattr(d, "ends", None):  # 測った包丁の向き（赤い丸が刃先）
+                tip, grip = d.ends
+                cv2.line(view, (int(grip[0]), int(grip[1])), (int(tip[0]), int(tip[1])), (0, 0, 255), 3)
+                cv2.circle(view, (int(tip[0]), int(tip[1])), 8, (0, 0, 255), -1)
             u, v = calib.to_board(d.center)
             zone = calib.zone_of(d.center) or "-"
             labels.append((f"{d.cls} {d.conf:.2f} ({u:.2f},{v:.2f}) {zone}", (d.x1, max(0, d.y1 - 26)), color))

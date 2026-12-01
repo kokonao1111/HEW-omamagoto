@@ -130,7 +130,8 @@ namespace Omamagoto.Tests
             Assert.IsTrue(view.IsCut);
             Assert.AreEqual(2, view.Halves.Count);
 
-            yield return Wait.RealSeconds(0.6f); // 開き終わるまで
+            // 開き終わるまで（0.35 秒で開く。全部のテストを続けて流すとフレームがおそくなるので、よゆうを持って待つ）
+            yield return Wait.RealSeconds(1.2f);
             Bounds front = BoundsOf(view.Halves[0]), back = BoundsOf(view.Halves[1]);
             foreach (var half in new[] { front, back })
             {
@@ -232,6 +233,56 @@ namespace Omamagoto.Tests
             Bounds a = BoundsOf(view.Halves[0]), b = BoundsOf(view.Halves[1]);
             Assert.Greater(Mathf.Abs(a.center.z - b.center.z), 0.03f, "手前と奥に分かれていない");
             Assert.Less(Mathf.Abs(a.center.x - b.center.x), 0.005f, "左右にずれている");
+        }
+
+        [UnityTest]
+        public IEnumerator 縦に切ったあと_横に切ると_かけらが4つになる()
+        {
+            yield return null;
+            PutKnife(vertical: true);
+            sender.Swing();
+            yield return WaitSliced();
+
+            PutKnife(vertical: false);
+            sender.Swing();
+            yield return Wait.Until(() => !view.IsSlicing && view.Halves.Count == 4, 5, "2 回目に切れない（かけらが 4 つにならない）");
+            yield return Wait.RealSeconds(0.6f);
+            foreach (var piece in view.Halves)
+            {
+                Assert.AreEqual(BoardTop, BoundsOf(piece).min.y, 0.003f, $"{piece.name} がまな板の上にない");
+            }
+
+            // フライパンへ入れると、4 つとも飛んでいく
+            sender.AddToPan(4);
+            yield return null;
+            Assert.AreEqual(0, view.Halves.Count, "まな板にかけらが残っている");
+        }
+
+        [UnityTest]
+        public IEnumerator 縦に切ったあと_真ん中をななめに切っても_両方のかけらが切れる()
+        {
+            yield return null;
+            PutKnife(vertical: true);
+            sender.Swing();
+            yield return WaitSliced();
+
+            // 最初の野菜の真ん中を通るななめの線（離れた半分の真ん中は通らないが、当たっていれば切れる）
+            sender.KnifePosition(0.3f, 0.8f, 0.7f, 0.2f);
+            sender.Swing();
+            yield return Wait.Until(() => !view.IsSlicing && view.Halves.Count == 4, 5, "ななめに切れない（かけらが 4 つにならない）");
+        }
+
+        [UnityTest]
+        public IEnumerator 振り下ろしで切ったあとにおもちゃが割れたcutが来ても_もう一度は切らない()
+        {
+            yield return null;
+            PutKnife(vertical: true);
+            sender.Swing();
+            yield return WaitSliced();
+            sender.Cut(2); // おもちゃが本当に割れた（カメラがかけらを 2 つ見た）。同じ 1 回なので切らない
+            yield return Wait.RealSeconds(0.5f);
+            Assert.IsFalse(view.IsSlicing, "同じ 1 回なのに、また切りはじめた");
+            Assert.AreEqual(2, view.Halves.Count, "同じ 1 回なのに、かけらがふえた");
         }
 
         [UnityTest]

@@ -15,6 +15,9 @@ namespace Omamagoto.Kitchen
     /// - 包丁を当てた向きで切る（2026-12-01）：包丁の position（tip・grip）の刃の線が野菜の上を通っているときに swing が来たら、
     ///   その刃の線で切る。cut が来たときも、直前（knifeMemorySeconds 秒以内）に当てていた刃の線で切る。
     ///   freeCutItems の野菜（今は全部）は、その場でメッシュを刃の線どおりに切る（SliceTest の自作の切断。別スレッド）。
+    ///   切ったあとのかけらも、刃が当たったものを、また刃の線で切れる（縦に切ってから、ななめに など。maxPieces 個まで）。
+    ///   本物では「振り下ろし（swing）ですぐ切る」と「おもちゃが本当に割れた（cut）で切る」の両方で切れる。
+    ///   振り下ろしで切ってから sameCutSeconds 秒以内の cut は、同じ 1 回とみなして切らない（ユーザーと決めた。12-01）
     ///   はじめは切り口がきれいな 5 つ（にんじん・ピーマン・玉ねぎ・白菜・レタス）だけにしていたが、ほかの野菜が縦にしか割れず
     ///   「縦に切っても横に切れる」とユーザーに言われたので、全部にした（12-01）。なすは片方の切り口がふさがらない（GLB の作りのため）。
     ///   freeCutItems にない野菜は、二つに切った版の GLB を使う（丸い野菜は刃の向きに回して割る。長い野菜は縦にしか割れない）
@@ -65,6 +68,10 @@ namespace Omamagoto.Kitchen
         [SerializeField] float sliceOpenDistance = 0.012f;
         [Tooltip("刃の線が真ん中からずれているとき、どこまでずらして切るか（野菜の半径の何倍。はしを細く切りすぎないように）")]
         [SerializeField] float maxCutOffsetRatio = 0.35f;
+        [Tooltip("まな板の上のかけらが、これより多くなったら、もう切らない（細かくしすぎると重くなる）")]
+        [SerializeField] int maxPieces = 16;
+        [Tooltip("振り下ろし（swing）で切ってから、この秒数のあいだに来た cut（おもちゃが割れた）は、同じ 1 回とみなして切らない")]
+        [SerializeField] float sameCutSeconds = 4f;
 
         Transform wholeRoot;                              // 丸ごと（まな板の上の位置・向きで動く入れ物）
         readonly List<Transform> halves = new List<Transform>(); // 割れた半分（それぞれ、底の真ん中が原点の入れ物）
@@ -80,7 +87,8 @@ namespace Omamagoto.Kitchen
         float knifeSeenAt = -999;
         bool knifeKnown;
         int cutVersion;        // 出し直す・リセットするたびに増やす（切っている途中で野菜が変わったら、切った結果を捨てる）
-        bool slicing;          // 別スレッドで切っている途中
+        int slicingCount;      // 別スレッドで切っている途中の数
+        float swingCutAt = -999; // 振り下ろしで切った時刻（そのあと来た cut を、同じ 1 回として数えないため）
         readonly Dictionary<string, Material> capMaterials = new Dictionary<string, Material>();
 
         // 半分ごとの、開く前（立って、切り口を合わせた）と、開いたあと（寝て、切り口が上）の位置・向き（まな板の上の野菜の入れ物の中）
@@ -96,7 +104,7 @@ namespace Omamagoto.Kitchen
         /// <summary>まな板の上の野菜の入れ物（テスト用）</summary>
         public Transform Root => wholeRoot;
         /// <summary>別スレッドで切っている途中か（テスト用）</summary>
-        public bool IsSlicing => slicing;
+        public bool IsSlicing => slicingCount > 0;
         /// <summary>最後に切った刃の向き（まな板の上の水平な向き。決まった向きで割ったときは null。テスト用）</summary>
         public Vector3? LastCutDirection { get; private set; }
         /// <summary>最後に、その場でメッシュを切ったか（false なら二つに切った版の GLB で割った。テスト用）</summary>
@@ -160,7 +168,20 @@ namespace Omamagoto.Kitchen
 
         void HandleCut(ScreenEvent e)
         {
-            if (item == null || isCut) return;
+            if (item == null) return;
+            // 振り下ろしで切った直後に、おもちゃが割れて cut が来た：同じ 1 回なので、もう切らない（画面だけ 2 回切れないように）。
+            // 振り下ろしをカメラが見のがしたとき（ゆっくり押して割った など）は、ここで切る
+            if (Time.time - swingCutAt <= sameCutSeconds)
+            {
+                swingCutAt = -999; // 次の cut（もう一度割った）は数える
+                return;
+            }
+            if (IsSlicing) return;
+            if (isCut)
+            {
+                CutPiecesAlongKnife(); // 切ったあと：包丁を当てていたかけらを、また切る（当てていなければ何もしない）
+                return;
+            }
             // 直前に包丁を当てていたら、その刃の線で。当てていなければ（キー・カメラが包丁を見ていない）決まった向きで
             if (KnifeTouching(out Vector3 direction, out Vector3 linePoint)) CutAlong(direction, linePoint);
             else
@@ -170,11 +191,20 @@ namespace Omamagoto.Kitchen
             }
         }
 
-        /// <summary>包丁を振り下ろした：刃が野菜に当たっていれば、その刃の線で切る</summary>
+        /// <summary>包丁を振り下ろした：刃が野菜（切ったあとなら、かけら）に当たっていれば、その刃の線で切る</summary>
         void HandleSwing(ScreenEvent e)
         {
-            if (item == null || isCut) return;
-            if (KnifeTouching(out Vector3 direction, out Vector3 linePoint)) CutAlong(direction, linePoint);
+            if (item == null || IsSlicing) return;
+            if (isCut)
+            {
+                if (CutPiecesAlongKnife()) swingCutAt = Time.time;
+                return;
+            }
+            if (KnifeTouching(out Vector3 direction, out Vector3 linePoint))
+            {
+                CutAlong(direction, linePoint);
+                swingCutAt = Time.time;
+            }
         }
 
         /// <summary>包丁の刃の線を覚える（tip = 刃先、grip = 柄。まな板の上の 0〜1）</summary>
@@ -200,11 +230,19 @@ namespace Omamagoto.Kitchen
         {
             direction = Vector3.zero;
             linePoint = Vector3.zero;
-            if (!knifeKnown || Time.time - knifeSeenAt > knifeMemorySeconds || wholeRoot.childCount == 0) return false;
+            if (wholeRoot.childCount == 0) return false;
+            return BladeTouches(Footprint(), out direction, out linePoint);
+        }
+
+        /// <summary>覚えている包丁の刃の線分が、上から見て footprint（世界の箱）に当たっているか</summary>
+        bool BladeTouches(Bounds footprint, out Vector3 direction, out Vector3 linePoint)
+        {
+            direction = Vector3.zero;
+            linePoint = Vector3.zero;
+            if (!knifeKnown || Time.time - knifeSeenAt > knifeMemorySeconds) return false;
             Vector3 a = Flat(bladeTip), b = Flat(bladeGrip);
             Vector3 along = b - a;
             if (along.sqrMagnitude < 1e-8f) return false;
-            Bounds footprint = Footprint();
             Vector3 center = Flat(footprint.center);
             float radius = Mathf.Max(footprint.extents.x, footprint.extents.z);
             float t = Mathf.Clamp01(Vector3.Dot(center - a, along) / along.sqrMagnitude);
@@ -316,7 +354,7 @@ namespace Omamagoto.Kitchen
         void Clear(bool all)
         {
             cutVersion++; // 切っている途中なら、その結果は捨てる
-            slicing = false;
+            slicingCount = 0;
             foreach (Transform child in wholeRoot) DestroyPiece(child);
             wholeRoot.DetachChildren();
             foreach (var half in halves) DestroyPiece(half);
@@ -372,7 +410,7 @@ namespace Omamagoto.Kitchen
         IEnumerator SliceAlong(Vector3 direction, Vector3 linePoint)
         {
             isCut = true;
-            slicing = true;
+            slicingCount++;
             int version = cutVersion;
             string slicedItem = item;
 
@@ -402,7 +440,7 @@ namespace Omamagoto.Kitchen
                 else if (copy != null) Destroy(copy);
                 yield break;
             }
-            slicing = false;
+            slicingCount--;
             if (result == null)
             {
                 if (copy != null) Destroy(copy);
@@ -413,7 +451,7 @@ namespace Omamagoto.Kitchen
                 yield break;
             }
 
-            float floorY = footprint.min.y; // まな板の上面（丸ごとの底）
+            float floorY = BoardTop; // まな板の上面
             foreach (Transform child in wholeRoot) Destroy(child.gameObject);
             wholeRoot.DetachChildren();
             LastCutWasFree = true;
@@ -499,6 +537,123 @@ namespace Omamagoto.Kitchen
                 if (d > max) max = d;
             }
             return points.Count == 0 ? Vector2.zero : new Vector2(min, max);
+        }
+
+        static float BoardTop => KitchenLayout.BoardCenter.y;
+
+        /// <summary>形を囲む箱（世界の位置）。包丁が当たっているかを見るのに使う</summary>
+        static Bounds WorldBounds(Transform shape)
+        {
+            var renderers = shape.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return new Bounds(shape.position, Vector3.zero);
+            Bounds bounds = renderers[0].bounds;
+            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            return bounds;
+        }
+
+        /// <summary>切ったあと：包丁の刃が当たっているかけらを、全部その刃の線で切る。切りはじめたら true</summary>
+        bool CutPiecesAlongKnife()
+        {
+            if (halves.Count >= maxPieces) return false;
+            var targets = new List<(Transform piece, Vector3 direction, Vector3 linePoint)>();
+            foreach (var piece in halves)
+            {
+                if (piece == null || piece.parent != wholeRoot) continue; // 飛んでいった
+                if (BladeTouches(WorldBounds(piece), out Vector3 direction, out Vector3 linePoint)) targets.Add((piece, direction, linePoint));
+            }
+            if (targets.Count == 0) return false;
+            ApplyOpen(1); // 開いている途中なら、開き終わった所から切る
+            openProgress = 1;
+            foreach (var (piece, direction, linePoint) in targets)
+            {
+                if (halves.Count + 1 > maxPieces) break;
+                LastCutDirection = direction;
+                StartCoroutine(SlicePiece(piece, direction, linePoint));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// かけら 1 つを、刃の向きで切る（位置は刃の線から、かけらの真ん中へ寄せる。1 回目と同じ）。切れたら、かけらを 2 つに入れかえて、刃と直角の向きに少し離す
+        /// （倒すと平らになるときは倒す）。刃の線がかけらを通らなければ、何もしない
+        /// </summary>
+        IEnumerator SlicePiece(Transform piece, Vector3 direction, Vector3 linePoint)
+        {
+            slicingCount++;
+            int version = cutVersion;
+            // 写しを切る（切っている途中で消されても、計算がこわれないように）。写しは見せない
+            var copy = Instantiate(piece.gameObject, transform, true);
+            copy.name = piece.name + " (slice)";
+            foreach (var r in copy.GetComponentsInChildren<Renderer>()) r.enabled = false;
+            foreach (var c in copy.GetComponentsInChildren<Collider>()) Destroy(c);
+            var body = copy.GetComponent<Rigidbody>();
+            if (body != null) Destroy(body);
+
+            // 刃の向きのまま、かけらの真ん中寄りを通るようにする（刃の線そのままだと、カメラの包丁の位置が少しずれただけで空振りする）
+            Vector3 normal = Vector3.Cross(Vector3.up, direction).normalized;
+            Bounds bounds = WorldBounds(piece);
+            float radius = Mathf.Max(bounds.extents.x, bounds.extents.z);
+            float offset = Mathf.Clamp(Vector3.Dot(normal, Flat(linePoint) - Flat(bounds.center)), -radius * maxCutOffsetRatio, radius * maxCutOffsetRatio);
+            var plane = new SlicePlane(bounds.center + normal * offset, normal);
+            ModelSliceResult result = null;
+            yield return SlicerFor(item).SliceThreaded(copy, plane, r => result = r);
+
+            if (version != cutVersion || piece == null || piece.parent != wholeRoot)
+            {
+                // 途中で出し直した・リセットした・フライパンへ行った：結果は捨てる
+                if (version == cutVersion) slicingCount--;
+                if (result != null)
+                {
+                    DestroyPiece(result.UpperModel.transform);
+                    DestroyPiece(result.LowerModel.transform);
+                }
+                else if (copy != null) Destroy(copy);
+                yield break;
+            }
+            slicingCount--;
+            if (result == null)
+            {
+                if (copy != null) Destroy(copy); // 刃の線がかけらを通らなかった
+                yield break;
+            }
+
+            // 切らずに引き継いだ部品の Mesh は、元のかけらの持ち物。新しいかけらにうつしてから、元のかけらを消す
+            var oldOwner = piece.GetComponent<SliceModel>();
+            foreach (var side in new[] { result.UpperModel, result.LowerModel })
+            {
+                var owner = side.GetComponent<SliceModel>();
+                foreach (var filter in side.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (oldOwner != null && oldOwner.Owns(filter.sharedMesh))
+                    {
+                        oldOwner.Disown(filter.sharedMesh);
+                        owner.Own(filter.sharedMesh);
+                    }
+                }
+            }
+
+            ApplyOpen(1);
+            int index = halves.IndexOf(piece);
+            // ほかのかけらは、今の所から動かさない
+            for (int i = 0; i < halves.Count && i < openPoses.Count; i++) closedPoses[i] = openPoses[i];
+            if (index >= 0)
+            {
+                halves.RemoveAt(index);
+                closedPoses.RemoveAt(index);
+                openPoses.RemoveAt(index);
+            }
+            DestroyPiece(piece);
+
+            foreach (var (side, sign) in new[] { (result.UpperModel.transform, 1f), (result.LowerModel.transform, -1f) })
+            {
+                side.SetParent(wholeRoot, true);
+                AddBody(side);
+                halves.Add(side);
+                closedPoses.Add(new Pose(side.localPosition, side.localRotation));
+                openPoses.Add(OpenPoseAfterSlice(side, normal * sign, direction, plane.Point, BoardTop));
+            }
+            openProgress = 0;
+            ApplyOpen(0);
         }
 
         /// <summary>野菜ごとの切り口の色で切る仕組み（切り口のマテリアルは野菜ごとにちがう）</summary>

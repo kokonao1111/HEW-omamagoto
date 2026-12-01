@@ -115,7 +115,11 @@ class GameLogic:
 
     @staticmethod
     def _knife_ends(d, hands):
-        """包丁の枠の長辺の両端を求め、手に近い方を柄尻、遠い方を刃先とする"""
+        """包丁の枠の長辺の両端を求め、手に近い方を柄尻、遠い方を刃先とする。
+        2026-12-01：枠の中の色から本当の向き（ななめも）を測れたとき（main.py が d.ends に入れる。knife_angle.py）は、それを使う"""
+        ends = getattr(d, "ends", None)
+        if ends:
+            return ends
         cx, cy = d.center
         w, h = d.size
         if w >= h:
