@@ -54,6 +54,16 @@ Art/Models/
 - とうもろこしは、原点が底より 9 mm 上にある（少し沈んで見える）
 - 透明（たまねぎ）・クリアコート（なす・とうがらし・ピーマン・とうもろこし）の材質は、URP では元のとおりには出ないことがある（まだ見た目は確かめていない）
 
+### Utensils/（道具。チームの自作）
+
+| ファイル | 中身 |
+| --- | --- |
+| `frying_pan.glb` | フライパン（直径 260 mm・高さ 50 mm、柄は +X の向き。5.4 万三角形・9.9 MB）。キッチンのコンロの上のフライパンに使っている |
+
+- キッチンでは、画面の寸法（`KitchenLayout.PanRadius` = 90 mm）に合わせて **直径 180 mm に縮めて**置いている（`KitchenToolBuilder.BuildPan`）。中の底の高さ・ふちの高さ（`KitchenLayout.PanFloorZ`・`PanRimZ`）と、フライパンの横の炎の位置（`GasBurnerView`）も、縮めたこの形に合わせてある。モデルを差しかえたら、これらも合わせる
+- glTFast は左右を Unity に合わせて読むので、Unity では柄が -X を向く。柄を手前の右に向けるため 240 度回している
+- 器（`Vessel` で始まる部品）に、形どおりの当たり判定（MeshCollider）を付けている。ピースが中に落ちてのる
+
 ## 足すときの手順
 
 1. ライセンスを確かめる。使ってよいのは **CC0 か、チームの自作**だけ
@@ -66,4 +76,4 @@ Art/Models/
 
 - `.glb` は Git LFS に入る（`unity/.gitattributes`）。新しい PC では、最初に 1 回 `git lfs install` が要る。忘れると、モデルのかわりに小さな目印のファイルだけが取れて、Unity で読み込めない
 - 読み込みの設定は、Project で `.glb` を選んだときの Inspector（glTFast の Importer）で変えられる
-- 今のキッチン・道具・にんじん（仮）の形は、GLB ではなくスクリプトで作っている（`Assets/Scripts/Kitchen/`、`Assets/Scripts/Editor/`、出来た形は `Art/Meshes/`）。それを GLB に置き換えるかは、まだ決めていない
+- 今のキッチン・道具・にんじん（仮）の形は、フライパン（GLB）のほかは、スクリプトで作っている（`Assets/Scripts/Kitchen/`、`Assets/Scripts/Editor/`、出来た形は `Art/Meshes/`）。ほかも GLB に置き換えるかは、まだ決めていない
