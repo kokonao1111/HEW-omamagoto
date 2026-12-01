@@ -25,11 +25,12 @@
 | `Art/Textures/painted_plaster_wall/` | Painted Plaster Wall（お店のかべ） | Amal Kumar | https://polyhaven.com/a/painted_plaster_wall | CC0 |
 | `Art/Textures/dark_wooden_planks/` | Dark Wooden Planks（お店の腰壁） | Amal Kumar | https://polyhaven.com/a/dark_wooden_planks | CC0 |
 | `Art/Textures/rough_linen/` | Rough Linen（ランチョンマット） | colormass, Rico Cilliers | https://polyhaven.com/a/rough_linen | CC0 |
+| `Art/Models/Utensils/frying_pan.glb` | フライパン（直径 260 mm・柄つき） | このチーム | — | チームの自作 |
 | `Art/Models/Food/`（8 種類・16 本） | 野菜 8 種類（ピーマン・にんじん・ブロッコリー・とうがらし・なす・はくさい・たまねぎ・とうもろこし）の丸ごと版と縦二分割版 | このチーム | — | チームの自作 |
 
 - `oak_veneer_01_mask_1k.png` は、Poly Haven のざらつきの画像（Rough）から作った（なめらかさ = 1 − ざらつき）
 - `tiles133b_mask_2k.png` も、ambientCG のざらつきの画像（Roughness）から作った（`unity/tools/rough_to_mask.py`）
 - 炎・湯気・粒・網目・時計の表示・鋳物の画像は `unity/tools/make_textures.py` で作り直せる
-- キッチンの台・家電・道具・包丁・にんじん（仮）の形は、スクリプトで作っている（`Assets/Scripts/Kitchen/`、`Assets/Scripts/Editor/`）。外の 3D モデルは使っていない
+- キッチンの台・家電・道具・包丁・にんじん（仮）の形は、スクリプトで作っている（`Assets/Scripts/Kitchen/`、`Assets/Scripts/Editor/`）。フライパンだけは GLB（`Art/Models/Utensils/frying_pan.glb`）
 - くまのお客さんの骨（リグ）と座る動き（`Art/Characters/GuestBear/Rigged/`）は、Mixamo（Adobe）の自動リグとアニメーション。Mixamo の利用条件で、作品に無料で使える
 - お店（`Art/Models/Cafe/`・`Art/Textures/` の 4 つ）は、`unity/tools/fetch_polyhaven.py` で Poly Haven から取った（2026-12-01）。モデルは Poly Haven の glTF（1k）を、画像も中に入れた 1 つの .glb にまとめた（形・画像はそのまま）。写真の素材の mask は、ざらつきの画像から作った

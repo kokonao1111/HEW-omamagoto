@@ -1,3 +1,4 @@
+using UnityEditor;
 using Omamagoto.Kitchen;
 using UnityEngine;
 using static Omamagoto.Editor.KitchenBuildTools;
@@ -49,34 +50,53 @@ namespace Omamagoto.Editor
             Lathe(parent, "Plate", parts, center, KitchenMaterials.PlateGlaze, collider: true);
         }
 
+        /// <summary>フライパンの 3D モデル（GLB。直径 260 mm・柄は +X の向きに作ってある）</summary>
+        const string PanModelPath = "Assets/Art/Models/Utensils/frying_pan.glb";
+
+        /// <summary>モデルを縮める割合。画面の寸法（KitchenLayout.PanRadius = 90 mm）に合わせて、直径 260 → 180 mm にする</summary>
+        const float PanModelScale = KitchenLayout.PanRadius * 2 / 260f;
+
         /// <summary>
-        /// 直径 180 mm のフライパン（右のガスコンロの五徳の上）。内側は黒いコーティング、外側は濃い灰色の金属。
-        /// 柄は黒い樹脂で、ステンレスの金具でとめてある
+        /// モデルを回す角度（上から見て右回り）。柄を手前の右 30 度に向ける。
+        /// GLB の柄は +X 向きだが、glTFast が左右を Unity に合わせて読むので、Unity では -X 向きになる。だから 60 + 180 度
+        /// </summary>
+        const float PanHandleYaw = 240;
+
+        /// <summary>
+        /// フライパン（右のガスコンロの五徳の上）。形は GLB のモデル（Art/Models/Utensils/frying_pan.glb）。
+        /// 原点（Pan）は底の真ん中。PanView はここに付く。ピースが中に落ちてのるように、器の部分に当たり判定を付ける
         /// </summary>
         static Transform BuildPan(Transform parent)
         {
-            const int outside = 0, inside = 1;
-            var parts = new[]
+            var pan = new GameObject("Pan").transform;
+            pan.SetParent(parent, false);
+            pan.position = KitchenLayout.PanBottomCenter;
+
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PanModelPath);
+            if (prefab == null)
             {
-                Part(outside, Mm(0, 0), Mm(70, 0)),                                         // 底の裏
-                Part(outside, Mm(70, 0), Mm(76, 1.5f), Mm(80, 7), Mm(87, 32), Mm(90, 40)),  // 外側
-                Part(outside, Mm(90, 40), Mm(90.6f, 41.2f), Mm(89.6f, 42), Mm(88.4f, 41.6f)), // ふち（丸くする）
-                Part(inside, Mm(88.4f, 41.6f), Mm(86, 35), Mm(79, 9), Mm(73, 4.2f), Mm(66, 3)), // 内側
-                Part(inside, Mm(66, 3), Mm(0, 3)),                                          // 焼く面
-            };
-            Vector3 burner = KitchenLayout.PanBottomCenter * 1000f; // Unity（m）→ mm
-            var pan = Lathe(parent, "Pan", parts, new Vector3(burner.x, burner.z, burner.y),
-                new[] { KitchenMaterials.PanOutside, KitchenMaterials.PanInside }, collider: true);
+                Debug.LogWarning($"フライパンのモデルがない：{PanModelPath}");
+                return pan;
+            }
 
-            // 柄：手前の右 30 度の向き（上から見て、+X から右回りに 60 度）。先を 8 度上げる
-            var handleRoot = new GameObject("PanHandle").transform;
-            handleRoot.SetParent(pan, false);
-            handleRoot.localPosition = new Vector3(0, 0.034f, 0);
-            handleRoot.localRotation = Quaternion.Euler(0, 60, 8);
+            var model = (GameObject)PrefabUtility.InstantiatePrefab(prefab, pan);
+            model.name = "PanModel";
+            model.transform.localPosition = Vector3.zero;
+            model.transform.localRotation = Quaternion.Euler(0, PanHandleYaw, 0);
+            model.transform.localScale = Vector3.one * PanModelScale;
 
-            AddLocalBox(handleRoot, "PanHandleBracket", new Vector3(0.096f, 0, 0), new Vector3(0.03f, 0.012f, 0.024f), 0.003f, KitchenMaterials.Stainless);
-            AddLocalBox(handleRoot, "PanHandleGrip", new Vector3(0.19f, 0, 0), new Vector3(0.165f, 0.018f, 0.026f), 0.008f, KitchenMaterials.BlackResin);
+            AddVesselColliders(model.transform);
             return pan;
+        }
+
+        /// <summary>器（Vessel で始まる部品）に、形どおりの当たり判定を付ける。柄には付けない</summary>
+        static void AddVesselColliders(Transform model)
+        {
+            foreach (var filter in model.GetComponentsInChildren<MeshFilter>())
+            {
+                if (!filter.name.StartsWith("Vessel")) continue;
+                filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+            }
         }
 
         /// <summary>
@@ -124,17 +144,6 @@ namespace Omamagoto.Editor
                 if (isSalt) salt = shaker;
                 else pepper = shaker;
             }
-        }
-
-        /// <summary>親の中の位置（m）に、角の丸い箱を置く</summary>
-        static void AddLocalBox(Transform parent, string objectName, Vector3 localPosition, Vector3 size, float radius, Material material)
-        {
-            var box = new GameObject(objectName);
-            box.transform.SetParent(parent, false);
-            box.transform.localPosition = localPosition;
-            box.AddComponent<MeshFilter>().sharedMesh = SaveMesh(Kitchen.Shapes.RoundedBoxMesh.Build(size, radius), objectName);
-            box.AddComponent<MeshRenderer>().sharedMaterial = material;
-            box.isStatic = true;
         }
     }
 }
