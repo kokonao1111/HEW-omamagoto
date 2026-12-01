@@ -87,7 +87,7 @@ namespace Omamagoto.Editor
             SetFields(view, ("router", router));
         }
 
-        /// <summary>バーナーの炎（再生したときに GasBurnerView が炎を作る）と、つまみ</summary>
+        /// <summary>バーナーの炎（再生したときに GasBurnerView が炎を作る）と、つまみ・火の強さの表示・火の音</summary>
         static GasBurnerView AddBurner(KitchenStoveBuilder.Result stove, EventRouter router)
         {
             var view = stove.Burner.gameObject.AddComponent<GasBurnerView>();
@@ -95,6 +95,10 @@ namespace Omamagoto.Editor
                 ("router", router),
                 ("flameMaterial", KitchenMaterials.GasFlame),
                 ("knob", stove.Knob));
+
+            // 火の強さの表示（弱火・中火・強火）と、火の音
+            SetFields(stove.Burner.gameObject.AddComponent<FireLevelHud>(), ("burner", view));
+            SetFields(stove.Burner.gameObject.AddComponent<FireSound>(), ("burner", view));
             return view;
         }
 
