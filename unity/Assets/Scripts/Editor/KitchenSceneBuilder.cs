@@ -170,6 +170,8 @@ namespace Omamagoto.Editor
 
             // カメラなしで試す用：V キーで、マウスで野菜を動かす（items を送る）
             if (router.GetComponent<VegetableTestSender>() == null) router.gameObject.AddComponent<VegetableTestSender>();
+            // マウスで押せるテストのボタン（F2 キーで出す / 消す。中身はキーの操作と同じ）
+            if (router.GetComponent<TestButtonPanel>() == null) router.gameObject.AddComponent<TestButtonPanel>();
         }
 
         /// <summary>

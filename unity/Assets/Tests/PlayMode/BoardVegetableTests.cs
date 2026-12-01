@@ -188,5 +188,87 @@ namespace Omamagoto.Tests
             Assert.IsFalse(view.IsCut);
             Assert.AreEqual(1, view.Root.childCount, "リセットで丸ごとに戻らない");
         }
+
+        // ---------------- 包丁を当てた向きで切る（2026-12-01） ----------------
+
+        /// <summary>包丁を、まな板の真ん中の野菜に当てる。vertical なら縦（刃が奥行きの向き）、でなければ横</summary>
+        void PutKnife(bool vertical, float u = 0.5f)
+        {
+            if (vertical) sender.KnifePosition(u, 0.9f, u, 0.1f);
+            else sender.KnifePosition(0.1f, 0.5f, 0.9f, 0.5f);
+        }
+
+        /// <summary>別スレッドで切り終わるまで待つ</summary>
+        IEnumerator WaitSliced()
+        {
+            yield return Wait.Until(() => view.IsCut && !view.IsSlicing && view.Halves.Count == 2, 5, "切り終わらない");
+            yield return Wait.RealSeconds(0.6f); // 離れ終わるまで
+        }
+
+        [UnityTest]
+        public IEnumerator 包丁を縦に当てて振り下ろすと_縦に切れて左右に離れる()
+        {
+            yield return null;
+            PutKnife(vertical: true);
+            sender.Swing();
+            yield return WaitSliced();
+
+            Assert.IsTrue(view.LastCutWasFree, "その場でメッシュを切っていない（ピーマンは切れるはず）");
+            Bounds a = BoundsOf(view.Halves[0]), b = BoundsOf(view.Halves[1]);
+            Assert.Greater(Mathf.Abs(a.center.x - b.center.x), 0.03f, "左右に分かれていない（縦に切ったら、左と右になるはず）");
+            Assert.Less(Mathf.Abs(a.center.z - b.center.z), 0.005f, "手前と奥にずれている");
+            Assert.AreEqual(BoardTop, Mathf.Min(a.min.y, b.min.y), 0.002f, "まな板の上にない");
+        }
+
+        [UnityTest]
+        public IEnumerator 包丁を横に当てて振り下ろすと_横に切れて手前と奥に離れる()
+        {
+            yield return null;
+            PutKnife(vertical: false);
+            sender.Swing();
+            yield return WaitSliced();
+
+            Assert.IsTrue(view.LastCutWasFree);
+            Bounds a = BoundsOf(view.Halves[0]), b = BoundsOf(view.Halves[1]);
+            Assert.Greater(Mathf.Abs(a.center.z - b.center.z), 0.03f, "手前と奥に分かれていない");
+            Assert.Less(Mathf.Abs(a.center.x - b.center.x), 0.005f, "左右にずれている");
+        }
+
+        [UnityTest]
+        public IEnumerator 包丁が野菜に当たっていなければ_振り下ろしても切れない()
+        {
+            yield return null;
+            PutKnife(vertical: true, u: 0.02f); // まな板の左のはし（野菜は真ん中で、横 8 cm）
+            sender.Swing();
+            yield return Wait.RealSeconds(0.3f);
+            Assert.IsFalse(view.IsCut, "当たっていないのに切れた");
+        }
+
+        [UnityTest]
+        public IEnumerator 包丁を当ててからcutが来ても_当てた向きで切れる()
+        {
+            yield return null;
+            PutKnife(vertical: true);
+            sender.Cut(2); // カメラの「ピースが増えた」
+            yield return WaitSliced();
+            Assert.IsNotNull(view.LastCutDirection);
+            Assert.Greater(Mathf.Abs(view.LastCutDirection.Value.z), 0.9f, "刃の向き（奥行き）で切っていない");
+        }
+
+        [UnityTest]
+        public IEnumerator その場で切らない野菜は_二つに切った版を刃の向きに回して割る()
+        {
+            TestFields.Set(view, "freeCutItems", new string[0]);
+            yield return null;
+            PutKnife(vertical: true);
+            sender.Swing();
+            yield return null;
+            Assert.IsTrue(view.IsCut);
+            Assert.IsFalse(view.LastCutWasFree);
+            yield return Wait.RealSeconds(0.6f);
+            // 二つに切った版は、入れ物の X が割れ目の向き。縦に当てたので、割れ目が奥行き（Z）の向きになり、半分は左右に開く
+            Bounds a = BoundsOf(view.Halves[0]), b = BoundsOf(view.Halves[1]);
+            Assert.Greater(Mathf.Abs(a.center.x - b.center.x), 0.08f, "刃の向きに回して割っていない（左右に開くはず）");
+        }
     }
 }
