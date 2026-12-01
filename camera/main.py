@@ -4,6 +4,9 @@ Web カメラ → YOLO で野菜・包丁を検出 → 手検出 → まな板�
 2026-12-01：センターのカメラ用に、ピーマン・ブロッコリー（models/test_green.onnx。GPU）と、黒いフライパン（pan_detect.py。色と形）も見る。
   まな板の上のピーマン・ブロッコリーは、いちばん自信のある 1 つを position（item: pepper / broccoli）で送る（Unity のまな板に出る）。
   フライパンは、今は窓に出すだけ。
+  カメラが少し動いても、位置合わせ（4 隅）を自動でずらして合わせる（board_follow.py。コンロ・扉のカメラと同じしくみ）。
+  センターのカメラがないときは、ほかのカメラ（たとえば扉のカメラ 1）をセンターの位置に置いて --camera 1 で動かしてよい
+  （tools/start_cameras.ps1 -Center 1。扉の道具の代わりに relay_server.py が仮のサーバーになる）。
   包丁の向き（ななめも）は、枠の中の刃・柄の色から測る（knife_angle.py。Unity は当てた向きで野菜を切る）。
   包丁を振り下ろした瞬間に swing を送る（swing_detect.py）。速さが要るので、包丁の学習モデルも GPU で動かす（--cpu で前のとおり）。
   models/kitchen.onnx（包丁・にんじん・ピーマン・レタス・ブロッコリーを 1 つで見るモデル）があれば、それだけを使う（野菜を別のモデルで見ない分、速い）。
@@ -30,6 +33,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from board_follow import BoardFollower  # noqa: E402
 from calibration import Calibration  # noqa: E402
 from detect import Detector, HandDetector  # noqa: E402
 from knife_angle import knife_ends  # noqa: E402
@@ -154,6 +158,8 @@ def main():
     h, w = frame.shape[:2]
     calib_path = Path(args.calib) if args.calib else ROOT / "camera" / "config" / f"calib_cam{args.camera}.json"
     calib = Calibration(calib_path, (w, h))
+    follower = BoardFollower(calib, calib_path)  # カメラが少し動いたら、4 隅を自動でずらす
+    follower.start(frame)
     detector = Detector(args.model, args.conf) if args.cpu else GpuDetector(args.model, args.conf)
     # 包丁のモデルが野菜も見るなら（kitchen.onnx）、野菜は同じ結果から取る
     model_veg = [n for n in detector.names.values() if n not in KNIFE_NAMES and n not in ("野菜",)]
@@ -194,6 +200,8 @@ def main():
                 continue
             break
         now = time.time()
+        follower.offer(frame, now)  # カメラのずれを、別のスレッドで計算する（2 秒ごと）
+        follower.apply()            # 計算し終わっていたら、4 隅をずらす
 
         crop = None
         if crop_board and not calib.is_default:
@@ -298,6 +306,7 @@ def main():
             f"FPS {fps:4.1f}   検出 {len(dets)}   {hand_txt}   {'サーバー接続' if sender.connected else ('サーバー未接続' if args.server else 'サーバー無し')}",
             f"確定ピース数: {confirmed}",
             "時間(ms): " + "  ".join(f"{k} {v * 1000:.0f}" for k, v in timing.items()) + f"  表示 {last_draw * 1000:.0f}",
+            follower.status(),
             f"野菜: {len(veg)}（まな板の上 {len(on_board)}）   フライパン: {'見えている' if pan else '見えない'}   下向きの速さ: {swing.speed:+.1f}",
             *recent,
             "c: キャリブレーション   b: まな板切り出し " + ("ON" if crop_board else "OFF") + "   q: 終了",
@@ -320,6 +329,9 @@ def main():
             break
         if key == ord("c"):
             calib.run_ui(cap)
+            ok, fresh = cap.read()
+            if ok:
+                follower.recalibrated(fresh)  # 決め直した 4 隅と今の映像を、新しい基準にする
             logic = GameLogic()
         if key == ord("b"):
             crop_board = not crop_board

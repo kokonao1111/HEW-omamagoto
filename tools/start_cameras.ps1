@@ -8,11 +8,20 @@
 #   3. コンロの野菜     camera\veg_watch.py   --camera 2          （にんじん・ピーマン・レタス・ブロッコリー・フライパン）
 # そのあと Unity で再生すると、自動でつながる。
 #
+# センターのカメラがないとき（2026-12-01）：
+#   .\tools\start_cameras.ps1 -Center 1
+#   カメラ 1（扉のカメラ）をセンターの位置に置いて、センターの道具（main.py）を --camera 1 で動かす。
+#   扉の道具は動かさず、代わりに camera\relay_server.py が Unity への仮のサーバーになる。
+#   位置合わせはカメラごとに別（camera\config\calib_cam1.json）。はじめてのときは、センターの窓で c を押して 4 隅をクリックする
+#
 # 順番が大事：USB の通り道が足りないと、3 台目のカメラが開けない（あとから開くカメラが、はじめに重い形式で開こうとするため）。
 # この順番なら 3 台とも開けた（12-01 に確かめた）。それでも開けなかった道具は、少し待って 3 回までやり直す。
 # いちばん確実なのは、カメラを別々の USB の口（パソコンの前と後ろ など）につなぐこと。
 # 止めるときは、それぞれのカメラの窓で q。出力は logs\launcher\ に残る。
 
+param(
+    [int]$Center = 3  # センターの道具に使うカメラの番号（3 = ふだん。1 = 扉のカメラを代わりに使う）
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -39,15 +48,21 @@ function Start-Tool($name, $arguments, $waitSeconds) {
     return $false
 }
 
-# 1. 扉（サーバーを兼ねる）。9000 番が開くまで待つ
-if (Start-Tool "door" @("camera\door_watch.py", "--camera", "1", "--tape") 5) {
+# 1. 扉（サーバーを兼ねる）。9000 番が開くまで待つ。
+#    カメラ 1 をセンターに使うときは、扉の道具は動かさず、サーバーだけの道具を動かす
+if ($Center -eq 1) {
+    $serverStarted = Start-Tool "relay" @("camera\relay_server.py") 3
+} else {
+    $serverStarted = Start-Tool "door" @("camera\door_watch.py", "--camera", "1", "--tape") 5
+}
+if ($serverStarted) {
     for ($i = 0; $i -lt 40; $i++) {
         if (netstat -ano | Select-String ":9000 .*LISTENING") { break }
         Start-Sleep -Seconds 1
     }
 }
 # 2. センター（学習モデルの読み込みに時間がかかる）
-Start-Tool "center" @("camera\main.py", "--camera", "3", "--server", "ws://localhost:9000/camera", "--snapshot", "camera\captures") 20 | Out-Null
+Start-Tool "center" @("camera\main.py", "--camera", "$Center", "--server", "ws://localhost:9000/camera", "--snapshot", "camera\captures") 20 | Out-Null
 # 3. コンロの野菜
 Start-Tool "veg" @("camera\veg_watch.py", "--camera", "2") 15 | Out-Null
 Write-Host "全部起動した。Unity で再生すると、つながる"
