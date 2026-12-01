@@ -90,7 +90,8 @@ class BoardFollower:
         self.aligned_ok = kind == "ok"
         if transform is None:
             return False
-        self.calib.corners = {zone: [tuple(p) for p in transform_points(points, transform)]
+        # 整数の画素にする（calibration.py の draw が、cv2.putText に整数を渡す必要がある。小数だと止まった。12-01）
+        self.calib.corners = {zone: [(int(round(x)), int(round(y))) for x, y in transform_points(points, transform)]
                               for zone, points in self.reference_corners.items()}
         self.calib._update_homography()
         return True

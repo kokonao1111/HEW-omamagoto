@@ -41,7 +41,7 @@ from alignment import CameraAlignment, transform_points  # noqa: E402
 from door_watch import draw_text_lines  # noqa: E402
 import util  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
-from pan_detect import IN_PAN, PanFinder, pan_distance  # noqa: E402
+from pan_detect import PanFinder  # noqa: E402
 from camera_source import open_or_exit  # noqa: E402
 from color_check import Steady, keep_right_colors  # noqa: E402
 
@@ -57,6 +57,10 @@ STOVE_Y, STOVE_DEPTH = 20, 300
 PAN_CENTER = (0.5, (STOVE_Y + STOVE_DEPTH / 2) / (STOVE_Y + STOVE_DEPTH))
 # Unity のコンロの横幅とフライパンの半径（mm。KitchenLayout.StoveWidth・PanRadius と同じ）
 STOVE_WIDTH, PAN_RADIUS = 230, 90
+# コンロのカメラが受け持つ範囲（Unity のコンロのあたりの u・v。コンロの前の台もふくむ）。
+# u が -0.15 より小さい（コンロの左はしから 35 mm より左＝まな板のほう）物は、センターのカメラの受け持ち
+STOVE_AREA_U = (-0.15, 1.15)
+STOVE_AREA_V = (-0.05, 1.05)
 
 
 def pan_relative_uv(point, pan, mapping):
@@ -416,14 +420,17 @@ def main():
         # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）
         pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
         items = []
-        if pan is not None and not args.no_pan_anchor:
-            # フライパンの外（まな板のはし など）に写った野菜は、センターのカメラ（main.py）の受け持ちなので送らない。
-            # 送ると、同じ野菜が Unity のまな板とコンロの両方に出た（12-01）
-            detections = [d for d in detections if pan_distance(pan, d.center) < IN_PAN]
+        kept = []
         for d in detections:
             # フライパンが見えていれば、フライパンを目印にする（フライパンの中の野菜は、画面でもフライパンの中に出る。12-01）
             u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and not args.no_pan_anchor else mapping.to_stove(d.center)
+            # コンロのあたり（コンロの前の台もふくむ）の野菜だけを送る。まな板のほうに寄った物は、センターのカメラ（main.py）の受け持ち
+            # （送ると、同じ野菜が Unity のまな板とコンロの両方に出た。12-01）。はじめフライパンの中だけにしたら、コンロの前に置いた野菜が出なかった
+            if pan is not None and not args.no_pan_anchor and not (STOVE_AREA_U[0] <= u <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= v <= STOVE_AREA_V[1]):
+                continue
+            kept.append(d)
             items.append({"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)})
+        detections = kept
         sender.send({"event": "items", "zone": "stove", "items": items})  # 見つけるたびに送る
 
         now = time.time()

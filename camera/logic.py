@@ -90,7 +90,13 @@ class GameLogic:
                 if zone == "board" and prev >= 1 and n > prev:
                     events.append({"event": "cut", "item": item, "count": n})
                 if zone in ("pan", "plate") and n > prev:
-                    events.append({"event": "add", "item": item, "zone": zone, "count": n - prev})
+                    # まな板の上の同じ物が、そのぶん減ったときだけ「入れた」（12-01）。
+                    # 前は、はじめからフライパンにあった物を、はじめて見つけたときも add を送り、Unity がまな板の野菜をフライパンへ飛ばした
+                    board_prev = self.confirmed.get(("board", item), 0)
+                    board_now = voted.get(("board", item), 0)
+                    moved = min(n - prev, board_prev - board_now)
+                    if moved > 0:
+                        events.append({"event": "add", "item": item, "zone": zone, "count": moved})
             # 消えたものは 0 に
             for key in list(self.confirmed):
                 if key not in voted:
