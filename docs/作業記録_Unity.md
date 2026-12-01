@@ -22,6 +22,19 @@ Unity を作る PC の Claude が、やったことを書く。新しいもの�
 
 ## 記録
 
+### 2026-12-01 フライパンを、スクリプトの形から GLB のモデルに置き換えた
+
+- きっかけ：ユーザーから「C# で描かれているフライパンを `frying_pan.glb` に置き換えて」（モデルはユーザーが Codex で作ったもの）
+- やったこと（ブランチ `feature/glb-pan`）：
+  - `unity/Assets/Art/Models/Utensils/frying_pan.glb` に置いた（直径 260 mm・高さ 50 mm・柄は +X。5.4 万三角形・9.9 MB）。`CREDITS.md`・`Art/Models/README.md` に書いた
+  - `KitchenToolBuilder.BuildPan`：断面を回して作る形（Lathe）と箱の柄をやめて、GLB を置くようにした。画面の寸法（`KitchenLayout.PanRadius` = 90 mm）に合わせて **0.692 倍（直径 180 mm）** に縮める。glTFast が左右を直すので Unity では柄が -X 向きになる → 240 度回して、柄を手前の右へ。器（`Vessel…`）に MeshCollider
+  - 縮めた形に合わせて数字を直した：中の底 `PanFloorZ` = 五徳 + 3.5 mm（`PanView.PanFloorHeight` も）、ふち `PanRimZ` = 五徳 + 35 mm（前は 42）、フライパンの横の炎（`GasBurnerView`）は底から 8 mm・半径 82 mm・外へ 24 度
+  - 使わなくなった形 `Art/Meshes/Pan.asset`・`PanHandleBracket.asset`・`PanHandleGrip.asset` を消した（シーンから参照されていないことを確かめた）
+  - 「キッチンを作り直す」→ シーンを保存（作り直しで小数のけただけ変わったメッシュ 9 個と `CarrotSkin.mat` は元にもどした）
+- 確かめたこと：コンパイルのエラー・警告 0。テスト EditMode 35・PlayMode 66 ぜんぶ通った。再生して強火のスクリーンショットで、柄が手前の右・炎がフライパンの横に上がるのを見た
+- まだのこと：本物の大きさ（260 mm）で置くなら、コンロ（横 230 mm）より大きいので、`KitchenLayout` の寸法から見直しが要る。`KitchenMaterials` の `PanOutside`・`PanInside`・`BlackResin` は、もうフライパンには使っていない
+- 次にやること：ユーザーに見てもらう
+
 ### 2026-12-01 火の演出をわかりやすくした（炎・ボッ・弱火中火強火の表示・音）
 
 - きっかけ：ユーザーが M5StickS3 をつまみ（knob）にしてサーバー経由で Unity に fire を送ったら、炎がフライパンの下に隠れて弱・中・強の差がわからなかった。「わかりやすく作成してみて」

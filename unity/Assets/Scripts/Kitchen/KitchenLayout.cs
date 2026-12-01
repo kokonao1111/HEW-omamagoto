@@ -98,11 +98,11 @@ namespace Omamagoto.Kitchen
             return ToWorld(x, y, StoveSurfaceZ(x, y));
         }
 
-        /// <summary>フライパンの中の底の高さ（mm）。五徳の上にのったフライパンの、底の板の厚さの分だけ上（KitchenToolBuilder の形と同じ）</summary>
-        public const float PanFloorZ = TrivetTopZ + 3;
+        /// <summary>フライパンの中の底の高さ（mm）。五徳の上にのったフライパンの、底の板の厚さの分だけ上（frying_pan.glb を直径 180 mm に縮めた形）</summary>
+        public const float PanFloorZ = TrivetTopZ + 3.5f;
 
         /// <summary>フライパンのふちの上の高さ（mm）</summary>
-        public const float PanRimZ = TrivetTopZ + 42;
+        public const float PanRimZ = TrivetTopZ + 35;
 
         /// <summary>フライパンの中（ふちの内側）とみなす半径（mm）</summary>
         public const float PanInnerRadius = PanRadius - 10;

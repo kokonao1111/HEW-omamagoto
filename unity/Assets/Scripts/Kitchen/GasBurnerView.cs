@@ -54,12 +54,12 @@ namespace Omamagoto.Kitchen
         [Tooltip("つまみが回りきるまでの時間（秒）")]
         [SerializeField] float knobTurnSeconds = 0.25f;
 
-        // フライパンの横の炎を置く所：フライパンの底のふち（半径 80 mm）の少し外、底から 6 mm 上。
-        // フライパンの外側の形（KitchenToolBuilder）に合わせて、外へ 16 度かたむけて上へのばす
+        // フライパンの横の炎を置く所：底から 8 mm 上の、フライパンの外側（半径 78 mm）の少し外。
+        // フライパンの外側の形（frying_pan.glb を直径 180 mm に縮めたもの）に合わせて、外へ 24 度かたむけて上へのばす
         const int SideFlameCount = 20;
-        const float SideFlameRadiusMm = 83;
-        const float SideFlameTiltDegrees = 16;
-        static float SideFlameHeightMm => KitchenLayout.TrivetTopZ - KitchenLayout.StoveTopZ + 6;
+        const float SideFlameRadiusMm = 82;
+        const float SideFlameTiltDegrees = 24;
+        static float SideFlameHeightMm => KitchenLayout.TrivetTopZ - KitchenLayout.StoveTopZ + 8;
 
         Transform[] flames;
         Transform[] sideFlames;

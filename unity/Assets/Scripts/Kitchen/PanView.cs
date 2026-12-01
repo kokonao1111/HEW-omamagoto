@@ -39,7 +39,7 @@ namespace Omamagoto.Kitchen
         [Tooltip("皿の上の、ピースを置く範囲の半径（m）")]
         [SerializeField] float plateSpotRadius = 0.035f;
 
-        const float PanFloorHeight = 0.003f;    // フライパンの底の、焼く面の高さ（m）
+        const float PanFloorHeight = 0.0035f;   // フライパンの底の、焼く面の高さ（m。KitchenLayout.PanFloorZ と同じ）
         const float PlateFloorHeight = 0.0046f; // 皿の、料理をのせる面の高さ（m）
         const float PlateLayerHeight = 0.009f;  // 皿の上で、段を重ねるときの 1 段の高さ（m。輪切りの厚さくらい）
         const float PlateDropHeight = 0.006f;   // 皿の置き場の、この高さからそっと落とす（m）
