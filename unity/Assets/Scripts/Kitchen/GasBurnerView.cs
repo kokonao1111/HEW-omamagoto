@@ -78,6 +78,7 @@ namespace Omamagoto.Kitchen
         void HandleReset(ScreenEvent e)
         {
             Level = 0;
+            Flame = 0; // やり直しなので、火はゆっくり小さくせず、すぐ消す（残った火で、空のフライパンがまた温まらないように）
         }
 
         void Update()

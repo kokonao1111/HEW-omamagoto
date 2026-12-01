@@ -1,11 +1,11 @@
-# カメラ 3 台の試しの道具を、決まった順番で起動する（Windows・PowerShell）。2026-12-01
+﻿# カメラ 3 台の試しの道具を、決まった順番で起動する（Windows・PowerShell）。2026-12-01
 #
 #   .\tools\start_cameras.ps1
 #
 # 起動するもの（上から順に）：
 #   1. 電子レンジの扉   camera\door_watch.py  --camera 1 --tape   （Unity への仮のサーバー 9000 番も兼ねる）
-#   2. センター（まな板）camera\main.py       --camera 3          （包丁・野菜・ピーマン・ブロッコリー・フライパン）
-#   3. コンロの野菜     camera\veg_watch.py   --camera 2          （ピーマン・ブロッコリー・フライパン）
+#   2. センター（まな板）camera\main.py       --camera 3          （包丁・にんじん・ピーマン・レタス・ブロッコリー〔models/kitchen.onnx〕・フライパン）
+#   3. コンロの野菜     camera\veg_watch.py   --camera 2          （にんじん・ピーマン・レタス・ブロッコリー・フライパン）
 # そのあと Unity で再生すると、自動でつながる。
 #
 # 順番が大事：USB の通り道が足りないと、3 台目のカメラが開けない（あとから開くカメラが、はじめに重い形式で開こうとするため）。

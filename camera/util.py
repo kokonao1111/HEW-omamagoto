@@ -38,3 +38,27 @@ def draw_lines(img, lines, x=12, y=12, color=(255, 255, 255), size=22, gap=6):
         img = draw_text(img, line, (x, y), color, size)
         y += size + gap
     return img
+
+
+def no_power_throttling():
+    """
+    Windows の省電力（EcoQoS）を、このプロセスだけ切る（2026-12-01）。
+    カメラの窓が前に出ていないと、Windows がこのプロセスを「裏で動いている物」としてゆっくり動かし、
+    学習モデル・手の見つけ方・表示が、どれも 3〜10 倍おそくなった（センターのカメラが 1 秒に 1.4 回 → 切ると 4.4 回）
+    """
+    import platform
+    if platform.system() != "Windows":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class State(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+        state = State(1, 0x1, 0)  # 速さの絞り（EXECUTION_SPEED）を、自分で決めて「絞らない」にする
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), 4, ctypes.byref(state), ctypes.sizeof(state))
+    except Exception as error:  # 古い Windows などでは使えない。そのまま動かす
+        print("省電力を切れませんでした:", error)
+

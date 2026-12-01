@@ -7,6 +7,8 @@
       dataset/raw/_background/ の写真はラベル無し（何も無い机・手だけ など）として学習に混ぜる。
 
 確認用に dataset/preview/<クラス名>/ に枠を描いた画像を出すので、目で見て変な枠が無いか確認すること。
+2026-12-01：tools/capture.py で撮った写真（ファイル名が cam<番号>_ で始まる）は、同じカメラの背景（_background/cam<番号>_…）とくらべる。
+  カメラを何台も使って撮った写真を、まぜて学習できる。「_」で始まるフォルダー（_background・_negative など）は、ラベルなし（何も無い）として学習に入れる
 赤い枠 = GrabCut が失敗して「画像全体」を枠にしたもの。
 
 使い方:
@@ -57,6 +59,92 @@ def background_reference(bg_dir: Path, max_side: int):
     h, w = imgs[0].shape[:2]
     imgs = [im for im in imgs if im.shape[:2] == (h, w)]
     return np.median(np.stack(imgs), axis=0).astype(np.uint8)
+
+
+# ---- 色で枠を付ける（2026-12-01）----
+# おもちゃは色がはっきりしているので、その色の所を枠にする。背景との差分だと、手や腕・影・カメラの明るさの変化まで枠に入った。
+# 範囲は OpenCV の HSV（色相 0〜180・彩度 0〜255・明るさ 0〜255）。12-01 に、撮った写真の色を数えて決めた
+#   にんじん：だいだい（色相 11〜12・彩度 210 くらい）。手のはだは彩度 135 くらいなので、彩度で分けられる
+#   ピーマン：こい緑（色相 83〜88・暗い）  レタス：明るい黄緑（色相 76〜79・明るい）  包丁：青緑の刃（色相 92〜94・彩度 254）＋黄色い柄
+CLASS_COLORS = {
+    # カメラ 3（中央）は明るく写るので、にんじんが赤っぽく白っぽい（色相 0〜3・彩度 130 くらい）。手のはだは色相 171〜177 なので分けられる
+    "carrot": {"core": [(5, 18, 170, 255, 120, 255), (0, 6, 110, 255, 120, 255)], "extra": [(35, 80, 120, 255, 60, 255)]},  # 葉（緑）もくっつける
+    "pepper": {"core": [(80, 90, 150, 255, 40, 145)], "extra": []},
+    "lettuce": {"core": [(40, 82, 100, 255, 150, 255)], "extra": []},
+    "knife": {"core": [(90, 100, 200, 255, 100, 255)], "extra": [(18, 35, 150, 255, 150, 255)]},  # 黄色い柄もくっつける
+}
+COLOR_WORK = (640, 360)  # 色を調べる大きさ
+COLOR_MIN_AREA = 250     # これより小さい色の塊は、ないものとする（COLOR_WORK の画素）
+OTHER_LIMIT = 0.3        # ほかのクラスの色が、このクラスの色のこの割合より多い写真は使わない（物を置きまちがえた写真）
+
+
+def color_mask(hsv, ranges):
+    mask = np.zeros(hsv.shape[:2], np.uint8)
+    for h0, h1, s0, s1, v0, v1 in ranges:
+        mask |= cv2.inRange(hsv, (h0, s0, v0), (h1, s1, v1))
+    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+
+
+def color_box(img: np.ndarray, cls_name: str):
+    """
+    クラスの色で枠を返す。("ok", 枠) / ("none", None) その色がない / ("mixed", None) ほかのおもちゃの色も大きく写っている
+    """
+    rule = CLASS_COLORS[cls_name]
+    h, w = img.shape[:2]
+    small = cv2.resize(img, COLOR_WORK, interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    core = color_mask(hsv, rule["core"])
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(core)
+    if count <= 1:
+        return "none", None
+    biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    area = stats[biggest, cv2.CC_STAT_AREA]
+    if area < COLOR_MIN_AREA:
+        return "none", None
+    x, y, bw, bh = stats[biggest, :4]
+    # ほかのクラスの色が大きく写っていたら使わない（ラベルのない物が写っていると、それを「背景」と覚えてしまう）。
+    # ただし、すぐとなり（にんじんの葉・包丁の柄など）は同じおもちゃなので数えない（にんじんの葉はピーマンの色に近い）
+    away = np.full(core.shape, 255, np.uint8)
+    pad = max(12, int(0.3 * max(bw, bh)))
+    away[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad] = 0
+    for other, other_rule in CLASS_COLORS.items():
+        if other != cls_name and cv2.countNonZero(color_mask(hsv, other_rule["core"]) & away) > OTHER_LIMIT * area:
+            return "mixed", None
+    box = [x, y, x + bw, y + bh]
+    # 葉・柄など、すぐとなりにある別の色の部分もくっつける
+    if rule["extra"]:
+        extra = color_mask(hsv, rule["extra"])
+        near = np.zeros_like(extra)
+        pad = 12
+        near[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad] = 255
+        n2, l2, s2, _ = cv2.connectedComponentsWithStats(extra & near)
+        for i in range(1, n2):
+            if s2[i, cv2.CC_STAT_AREA] >= 40:
+                ex, ey, ew, eh = s2[i, :4]
+                box = [min(box[0], ex), min(box[1], ey), max(box[2], ex + ew), max(box[3], ey + eh)]
+    sx, sy = w / COLOR_WORK[0], h / COLOR_WORK[1]
+    return "ok", (int(box[0] * sx), int(box[1] * sy), int(box[2] * sx), int(box[3] * sy))
+
+
+def camera_key(path: Path):
+    """tools/capture.py で撮った写真のファイル名（cam<番号>_…）から、カメラの番号を取る。なければ None"""
+    head = path.stem.split("_", 1)[0]
+    return head if head.startswith("cam") and head[3:].isdigit() else None
+
+
+def background_references(bg_dir: Path, max_side: int):
+    """カメラごとの背景（中央値画像）。{カメラの番号: 画像}。番号のない背景は None のキーに入れる"""
+    files = sorted(p for p in bg_dir.iterdir() if p.suffix.lower() in EXTS) if bg_dir.exists() else []
+    groups = {}
+    for p in files:
+        groups.setdefault(camera_key(p), []).append(p)
+    refs = {}
+    for key, group in groups.items():
+        imgs = [load_image(p, max_side) for p in group[:30]]
+        h, w = imgs[0].shape[:2]
+        imgs = [im for im in imgs if im.shape[:2] == (h, w)]
+        refs[key] = np.median(np.stack(imgs), axis=0).astype(np.uint8)
+    return refs
 
 
 def diff_box(img: np.ndarray, ref: np.ndarray, thr: int = 40):
@@ -140,7 +228,7 @@ def grabcut_box(img: np.ndarray, work_side: int = 480, margin: float = 0.04):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--full", action="store_true", help="枠付けをせず画像全体を枠にする")
-    ap.add_argument("--method", choices=["auto", "diff", "sat", "grabcut"], default="auto",
+    ap.add_argument("--method", choices=["auto", "color", "diff", "sat", "grabcut"], default="auto",
                     help="auto: _background があれば diff、無ければ sat / diff: 固定カメラの背景差分（tools/capture.py で撮ったとき）"
                          " / sat: 白い机の上の色つき物体を彩度で切り出す / grabcut: 背景が単色でないとき")
     ap.add_argument("--max-side", type=int, default=1280, help="保存する画像の長辺ピクセル")
@@ -151,7 +239,8 @@ def main():
     if not RAW.exists():
         raise SystemExit(f"{RAW} がありません。dataset/raw/<クラス名>/ に写真を入れてください")
 
-    class_dirs = sorted(d for d in RAW.iterdir() if d.is_dir() and d.name != BACKGROUND_DIR and not d.name.startswith("."))
+    class_dirs = sorted(d for d in RAW.iterdir() if d.is_dir() and not d.name.startswith((".", "_")))
+    negative_dirs = sorted(d for d in RAW.iterdir() if d.is_dir() and d.name.startswith("_"))  # ラベルなし（何も無い台・手だけ など）
     names = [d.name for d in class_dirs]
     if not names:
         raise SystemExit("dataset/raw/ にクラスのフォルダがありません（例: dataset/raw/にんじん/）")
@@ -170,14 +259,19 @@ def main():
     fallback = 0
 
     bg_ref = None
+    bg_refs = {}
     if args.method in ("auto", "diff"):
-        bg_ref = background_reference(RAW / BACKGROUND_DIR, args.max_side)
+        bg_refs = background_references(RAW / BACKGROUND_DIR, args.max_side)
+        bg_ref = bg_refs[None] if None in bg_refs else next(iter(bg_refs.values()), None)
+        if bg_refs:
+            print("背景のあるカメラ:", ", ".join(str(k or "番号なし") for k in bg_refs))
         if args.method == "diff" and bg_ref is None:
             raise SystemExit("--method diff には dataset/raw/_background/ の写真が必要です（tools/capture.py の B キー）")
     method = "diff" if bg_ref is not None else ("sat" if args.method == "auto" else args.method)
     print(f"枠付けの方法: {method}")
 
     skipped = []
+    color_skipped = {"none": 0, "mixed": 0}  # 色で枠を付けられず、使わなかった写真
 
     def list_photos(d: Path):
         """iCloud で未ダウンロードのファイル（実体が 0 ブロック）は読むと固まるので最初から除外する"""
@@ -199,6 +293,13 @@ def main():
             print(f"  読めない: {src.name} ({e})")
             return
         h, w = img.shape[:2]
+        color_result = None
+        if cls_idx is not None and not args.full and cls_name in CLASS_COLORS and args.method in ("auto", "color"):
+            # 色の決まっているおもちゃは、色で枠を付ける。付けられない写真（写っていない・別のおもちゃがまざった）は使わない
+            color_result, color_found = color_box(img, cls_name)
+            if color_result != "ok":
+                color_skipped[color_result] += 1
+                return
         split = "val" if random.random() < args.val else "train"
         stem = f"{cls_name}_{src.stem}"
         cv2.imwrite(str(OUT / "images" / split / f"{stem}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
@@ -206,10 +307,14 @@ def main():
         if cls_idx is None:  # 背景画像: ラベル無し（空ファイル）
             label_path.write_text("")
             return
-        if args.full:
+        if color_result == "ok":
+            box = color_found
+        elif args.full:
             box = None
-        elif method == "diff" and img.shape == bg_ref.shape:
-            box = diff_box(img, bg_ref) or saturation_box(img)
+        elif method == "diff" and (bg_refs.get(camera_key(src)) is not None or camera_key(src) is None) \
+                and img.shape == (bg_refs.get(camera_key(src)) if camera_key(src) else bg_ref).shape:
+            ref = bg_refs.get(camera_key(src)) if camera_key(src) else bg_ref  # 同じカメラの背景とくらべる
+            box = diff_box(img, ref) or saturation_box(img)
         elif method == "diff":
             # 背景と解像度が違う写真（別のカメラ・スマホ）は差分が使えないので彩度で
             box = saturation_box(img) or grabcut_box(img)
@@ -240,13 +345,12 @@ def main():
         stats[d.name] = len(files)
         print(f"{d.name}: {len(files)} 枚")
 
-    bg = RAW / BACKGROUND_DIR
-    if bg.exists():
+    for bg in negative_dirs:
         files = list_photos(bg)
         for f in files:
-            process(f, None, BACKGROUND_DIR)
-        stats[BACKGROUND_DIR] = len(files)
-        print(f"背景(ラベル無し): {len(files)} 枚")
+            process(f, None, bg.name)
+        stats[bg.name] = len(files)
+        print(f"{bg.name}（ラベル無し）: {len(files)} 枚")
 
     (OUT / "data.yaml").write_text(
         f"path: {OUT}\ntrain: images/train\nval: images/val\nnames:\n" + "".join(f"  {i}: {n}\n" for i, n in enumerate(names)),
@@ -255,6 +359,7 @@ def main():
     (OUT / "classes.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
     print(f"\nクラス: {names}")
     print(f"GrabCut 失敗→画像全体を枠にした枚数: {fallback}（dataset/preview/ の赤い枠）")
+    print(f"色で枠を付けられず使わなかった写真：その色がない {color_skipped['none']} 枚・ほかのおもちゃがまざった {color_skipped['mixed']} 枚")
     if skipped:
         print(f"読めずに飛ばした写真: {len(skipped)} 枚（iCloud から Mac にダウンロードされていない可能性。Finder で右クリック→「今すぐダウンロード」）")
     print(f"出力: {OUT}  プレビュー: {PREVIEW}")

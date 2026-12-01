@@ -26,7 +26,9 @@ namespace Omamagoto.Editor
 
         /// <summary>
         /// にんじんをかくす（2026-11-24 ユーザーの希望。カメラで見たピーマン・ブロッコリーをコンロで試している間）。
-        /// まな板は 11-30 にまた出した（真ん中の、塩・こしょうの手前）。false にして作り直すと、にんじんも出る
+        /// まな板は 11-30 にまた出した（真ん中の、塩・こしょうの手前）。false にして作り直すと、にんじんも出る。
+        /// 2026-12-01：まな板のにんじんは、本番のモデル（BoardVegetableView）を使うとユーザーが決めた。この仮のにんじん（CarrotView）は
+        /// かくしたままにする（出すと、にんじんの position に両方が反応して 2 本出る）
         /// </summary>
         const bool HideCarrot = true;
 
@@ -180,6 +182,8 @@ namespace Omamagoto.Editor
             ("corn", "corn", "whole_corn", "corn_halves", true),
             ("chili", "chili", "whole_chili", "chili_halves", true),
             ("napa_cabbage", "napa_cabbage", "whole_napa_cabbage", "napa_cabbage_halves", true),
+            // レタス（カメラの学習モデル kitchen.onnx が見つける。2026-12-01）。レタスのモデルがまだないので、白菜のモデルで代わりに出す
+            ("lettuce", "napa_cabbage", "whole_napa_cabbage", "napa_cabbage_halves", true),
         };
 
         static GameObject LoadVegetable(string folder, string file)

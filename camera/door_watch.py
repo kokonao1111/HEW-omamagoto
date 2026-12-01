@@ -807,6 +807,7 @@ def main():
     ap.add_argument("--no-carrot", action="store_true", help="にんじんを見ない（扉だけ）")
     ap.add_argument("--tape", action="store_true", help="扉の上に黒いテープの印がある（黒い所で扉を探す。手や人の動きにまどわされにくい）")
     args = ap.parse_args()
+    util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
 
     cap = open_camera(args.camera, args.width, args.height)
     door = DoorAngle(args.camera, args.open_degrees, tape=args.tape)

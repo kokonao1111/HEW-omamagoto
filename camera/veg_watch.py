@@ -3,6 +3,7 @@
 
 しくみ:
   学習モデル（models/test_green.onnx：pepper・broccoli）で、映像の中の野菜を見つける（GPU があれば GPU）。
+  2026-12-01：models/kitchen.onnx（にんじん・ピーマン・レタス・ブロッコリー・包丁）があれば、そちらを使う（包丁は items に入れない）。
   映像の中の位置を、コンロの天板の上の位置（u：左 0 → 右 1、v：手前 0 → 奥 1）に直して、今見えている物の一覧を送る:
     {"event": "items", "zone": "stove", "items": [{"item": "pepper", "x": 0.3, "y": 0.6}, ...]}
   送り先は ws://localhost:9000/camera（door_watch.py の「サーバーの代わり」が、Unity に配る）。
@@ -38,6 +39,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from alignment import CameraAlignment, transform_points  # noqa: E402
 from door_watch import draw_text_lines  # noqa: E402
+import util  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
 
@@ -51,7 +53,9 @@ CORNER_NAMES = ["左手前", "右手前", "右奥", "左奥"]
 STOVE_Y, STOVE_DEPTH = 20, 300
 # Unity のフライパンの真ん中（コンロのあたりの位置。1 口なので左右の真ん中、奥行きの真ん中。StoveAreaToWorld と同じ決め方）
 PAN_CENTER = (0.5, (STOVE_Y + STOVE_DEPTH / 2) / (STOVE_Y + STOVE_DEPTH))
-COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120)}
+COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255), "lettuce": (120, 255, 160)}
+KITCHEN_MODEL = ROOT / "models" / "kitchen.onnx"  # 包丁と野菜を 1 つで見るモデル（2026-12-01）。あればこれを使う
+NOT_ITEMS = {"knife", "包丁", "野菜"}  # 野菜でないクラス（items に入れない）
 DISPLAY_SCALE = 0.6
 
 
@@ -332,13 +336,14 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
 def main():
     ap = argparse.ArgumentParser(description="カメラで見つけたピーマン・ブロッコリーを、Unity のコンロの上に出す（試し用）")
     ap.add_argument("--camera", type=int, default=2)
-    ap.add_argument("--model", default=str(ROOT / "models" / "test_green.onnx"))
+    ap.add_argument("--model", default=str(KITCHEN_MODEL if KITCHEN_MODEL.exists() else ROOT / "models" / "test_green.onnx"))
     ap.add_argument("--conf", type=float, default=0.4)
     ap.add_argument("--per-kind", type=int, default=1, help="野菜の種類ごとに出す数（いちばん自信のある物から）。はじめはピーマン 1 つ・ブロッコリー 1 つ")
     ap.add_argument("--server", default="ws://localhost:9000/camera")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args()
+    util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
 
     cap = open_camera(args.camera, args.width, args.height)
     detector = OnnxDetector(args.model, args.conf)
@@ -375,7 +380,7 @@ def main():
         if frame_number >= 15 and time.time() - last_follow > FOLLOW_SECONDS:
             follow_in_background(mapping, frame, following)
             last_follow = time.time()
-        detections = best_per_kind(detector(frame), args.per_kind)
+        detections = best_per_kind([d for d in detector(frame) if d.cls not in NOT_ITEMS], args.per_kind)
         items = []
         for d in detections:
             u, v = mapping.to_stove(d.center)
