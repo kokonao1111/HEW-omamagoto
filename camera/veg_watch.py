@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from alignment import CameraAlignment, transform_points  # noqa: E402
 from door_watch import draw_text_lines  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
+from pan_detect import PanFinder  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "camera" / "config" / "veg_stove.json"
@@ -302,10 +303,11 @@ def follow_status(mapping):
     return f"コンロの 4 隅：合わせられない（目印 {mapping.alignment.matches} 点。前の位置のまま）"
 
 
-def draw(frame, detections, items, mapping, sender, clicks, clicking, fps):
+def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=None):
     view = frame.copy()
     corners = mapping.corner_pixels()
     cv2.polylines(view, [np.int32(corners)], True, (0, 200, 255), 2)
+    PanFinder.draw(view, pan)
     cv2.circle(view, corners[0], 14, (0, 0, 255), 3)  # 左手前の角
     for d, item in zip(detections, items):
         color = COLORS.get(d.cls, (255, 255, 255))
@@ -320,7 +322,7 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps):
     else:
         guide = "o: 回す  m: 裏返す  p: 今の野菜の所をフライパンの真ん中に  c: 4 隅をクリック  r: 映像全体  q: 終わる"
     lines = [
-        f"見えている野菜: {len(items)} 個   1 秒に {fps:.0f} 回   Unity へ: {'つながっている' if sender.connected else 'つながっていない（先に door_watch.py を）'}",
+        f"見えている野菜: {len(items)} 個   フライパン: {'見えている' if pan else '見えない'}   1 秒に {fps:.0f} 回   Unity へ: {'つながっている' if sender.connected else 'つながっていない（先に door_watch.py を）'}",
         follow_status(mapping),
         guide,
     ]
@@ -342,6 +344,7 @@ def main():
     detector = OnnxDetector(args.model, args.conf)
     print("学習モデル:", list(detector.names.values()), detector.device)
     mapping = StoveMapping((args.width, args.height))
+    pan_finder = PanFinder()  # 黒いフライパンを、色と形で見つける（学習モデルにはまだない。2026-12-01）
     sender = CameraSender(args.server)
 
     window = f"vegetable camera {args.camera}"
@@ -378,11 +381,13 @@ def main():
             u, v = mapping.to_stove(d.center)
             items.append({"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)})
         sender.send({"event": "items", "zone": "stove", "items": items})  # 見つけるたびに送る
+        # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）。今は窓に出すだけ
+        pan = pan_finder(frame)
 
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)
         last_time = now
-        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps)
+        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps, pan)
         cv2.imshow(window, view)
         if time.time() - last_snapshot > 1.0:
             SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)

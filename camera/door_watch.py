@@ -66,6 +66,11 @@ CLICK_NAMES = ["蝶番（扉の回る軸）", "閉めた扉の先"]
 FOLLOW_SECONDS = 1.0  # これだけおきに、カメラのずれを計算し直す
 DARK_VALUE = 75  # テープの印：これより暗い所を「黒」とする（0〜255）
 DARK_MAX_SATURATION = 110  # テープの印：これより色がはっきりした所（赤い服など）は黒としない
+# テープの線そのものから角度を測るときの決まり（2026-12-01。床や黒い金具を扉とまちがえて 56 度と出たので）
+TAPE_MAX_WIDTH = 25        # テープの太さの上限（半分の大きさの画素）。これより太い黒い所（床・金具・影）は、テープではない
+TAPE_MIN_LENGTH = 0.35     # テープの長さの下限（扉の長さに対する割合）。手で少しかくれても見つかるように、短めでもよい
+TAPE_HINGE_DISTANCE = 0.45  # テープの根もとが、蝶番からこれだけ（扉の長さに対する割合）より遠ければ、扉のテープではない
+TAPE_HISTORY = 5           # 角度のゆれをおさえるため、最後の何回分の真ん中の値を使うか
 
 
 # ======================== 閉めたときとのちがい ========================
@@ -151,6 +156,7 @@ class DoorAngle:
         self.fraction = None  # 今どれだけ開いているか（0 = 閉めた、1 = いっぱいに開けた）。わからなければ None
         self.score = 0.0
         self.aligned_ok = False
+        self.recent_turns = []  # テープから測った、最後の何回分の角度（ゆれをおさえる）
         self.load()
 
     # ---- 形（今のカメラの向きでの 3 点から決まるもの） ----
@@ -314,6 +320,8 @@ class DoorAngle:
         """今の扉の開き具合（fraction）を測る。わかったら True を返す"""
         if not self.ready:
             return False
+        if self.tape:
+            return self.measure_tape(frame)
         mask, left = self.door_mask(frame)
         sign = 1 if self.full_turn >= 0 else -1
         turns = np.arange(MIN_TURN, abs(self.full_turn) * MAX_FRACTION + 1, 1.0) * sign
@@ -327,6 +335,74 @@ class DoorAngle:
             self.fraction = 0.0  # 閉めた所に扉があって、ほかの所も変わっていない → 閉まっている
             return True
         return False  # はっきりしない（手でかくれている など）。前の値のままにする
+
+    def measure_tape(self, frame):
+        """
+        テープの印のとき：扉の上の黒いテープ（細長い黒い帯）を毎回さがし、その向きから角度を測る。
+        「閉めたときから新しく黒くなった所」で探すと、床・黒い金具・影の明るさが少し変わっただけで扉とまちがえた（12-01）。
+        テープは細長いので、太い黒い所（床・金具）とは形で見分けられる。扉が回る扇の中だけを見て、
+        根もとが蝶番の近くにある物だけをテープとする。見つからないとき（手でかくれた など）は、前の値のまま
+        """
+        turn = self.tape_turn(frame)
+        if turn is None:
+            self.score = 0.0
+            return False
+        self.recent_turns = (self.recent_turns + [turn])[-TAPE_HISTORY:]
+        turn = float(np.median(self.recent_turns))
+        self.score = 1.0
+        fraction = turn / self.full_turn
+        self.fraction = float(min(MAX_FRACTION, max(0.0, fraction)))
+        if abs(turn) < MIN_TURN / 2:
+            self.fraction = 0.0  # ほんの少しの向きのちがいは、閉まっている
+        return True
+
+    def tape_turn(self, frame):
+        """扉のテープを見つけて、閉めた向きから何度回っているか（画像の上で、向きつき）を返す。見つからなければ None"""
+        black = dark_mask(frame)
+        fan = self.fan_mask(black.shape)
+        mask = (black & fan).astype(np.uint8)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+        hinge, length = self.hinge, self.length
+        sign = 1 if self.full_turn >= 0 else -1
+        low, high = -15.0, abs(self.full_turn) * MAX_FRACTION + 10
+        best = None
+        for i in range(1, count):
+            if stats[i][4] < 80:
+                continue
+            ys, xs = np.nonzero(labels == i)
+            points = np.stack([xs, ys], axis=1).astype(np.float32)
+            center = points.mean(axis=0)
+            eigenvalues, eigenvectors = np.linalg.eigh(np.cov((points - center).T))
+            long_side = 4 * math.sqrt(max(eigenvalues[1], 1e-6))
+            width = 4 * math.sqrt(max(eigenvalues[0], 1e-6))
+            if width > TAPE_MAX_WIDTH or long_side < TAPE_MIN_LENGTH * length or long_side / max(width, 1.0) < 5:
+                continue  # 太い（床・金具・影）か、短い（ごみ）
+            axis = eigenvectors[:, 1]
+            along = (points - center) @ axis
+            ends = [center + axis * along.min(), center + axis * along.max()]
+            ends.sort(key=lambda end: np.linalg.norm(end - hinge))
+            if np.linalg.norm(ends[0] - hinge) > TAPE_HINGE_DISTANCE * length:
+                continue  # 根もとが蝶番から遠い（扉のテープではない線）
+            direction = (ends[1] - ends[0]) / max(np.linalg.norm(ends[1] - ends[0]), 1e-6)
+            turn = signed_angle(self.closed_dir, direction) * sign  # 開く向きを + にそろえる
+            if not (low <= turn <= high):
+                continue
+            if best is None or long_side > best[0]:
+                best = (long_side, turn * sign)
+        return None if best is None else best[1]
+
+    def fan_mask(self, shape):
+        """扉が回る扇の形（閉めた向きの少し手前から、いっぱいに開けた向きの少し先まで。半径は扉の長さの 1.25 倍）"""
+        height, width = shape
+        hinge, length = self.hinge, self.length
+        start, stop = -15.0, abs(self.full_turn) * MAX_FRACTION + 10
+        sign = 1 if self.full_turn >= 0 else -1
+        polygon = [hinge]
+        for turn in np.linspace(start, stop, 40):
+            polygon.append(hinge + rotate(self.closed_dir, turn * sign) * length * 1.25)
+        fan = np.zeros((height, width), np.uint8)
+        cv2.fillPoly(fan, [np.int32(polygon)], 1)
+        return fan > 0
 
     def door_mask(self, frame):
         """扉を探すための画像（扉がありそうな所が True）と、「扉が閉めた所からどいたか」の割合（0〜1）を返す。
