@@ -74,6 +74,8 @@ namespace Omamagoto.Testing
 
         void Update()
         {
+            // 再生中にスクリプトを読み直すと、ふつうのクラス（LocalEventSender）は空になる。そのときは作り直す（2026-12-01）
+            if (sender == null) sender = new LocalEventSender("demo", GetComponent<EventRouter>());
             if (!IsPlaying && ShouldAutoPlay()) Play();
             if (!IsPlaying) return;
 

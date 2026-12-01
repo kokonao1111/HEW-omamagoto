@@ -27,6 +27,8 @@ namespace Omamagoto.Kitchen
             public GameObject model;
             [Tooltip("横に寝かせる（にんじん・なすなど、長い野菜。モデルは立った向きで入っている）")]
             public bool lieDown;
+            [Tooltip("この野菜だけの大きさの倍率（0 なら 1）。代わりのモデルを使う野菜を、おもちゃの大きさに合わせる（レタス＝白菜のモデル）")]
+            public float scale;
         }
 
         [SerializeField] EventRouter router;
@@ -167,7 +169,7 @@ namespace Omamagoto.Kitchen
                 HideAll();
                 return;
             }
-            foreach (var shape in modelShapes) shape.localScale = Vector3.one * modelScale; // 再生中に変えても、すぐ合わせる
+            foreach (var shape in modelShapes) shape.localScale = Vector3.one * modelScale * SizeOf(shape.name); // 再生中に変えても、すぐ合わせる
             foreach (var pair in targets)
             {
                 if (pair.Key.gameObject.activeSelf) Follow(pair.Key, pair.Value);
@@ -278,7 +280,7 @@ namespace Omamagoto.Kitchen
             if (TryCreateModel(kind, root))
             {
                 MeasureFootprint(root);
-                root.localScale = Vector3.one * modelScale;
+                root.localScale = Vector3.one * modelScale * SizeOf(kind);
                 modelShapes.Add(root);
                 root.gameObject.SetActive(false);
                 return root;
@@ -300,6 +302,16 @@ namespace Omamagoto.Kitchen
         /// 本番の 3D モデルを、root の下に出す。寝かせる物は横に倒し、どちらの向きでも、
         /// 形の底の真ん中が root の位置（＝のる面）にくるようにずらす
         /// </summary>
+        /// <summary>野菜ごとの大きさの倍率（models の scale。0 なら 1）</summary>
+        float SizeOf(string kind)
+        {
+            foreach (var entry in models)
+            {
+                if (entry.item == kind && entry.scale > 0) return entry.scale;
+            }
+            return 1;
+        }
+
         bool TryCreateModel(string kind, Transform root)
         {
             foreach (var entry in models)

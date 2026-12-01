@@ -3,7 +3,8 @@
     "rootNamespace": "Omamagoto",
     "references": [
         "Unity.InputSystem",
-        "Unity.Animation.Rigging"
+        "Unity.Animation.Rigging",
+        "Omamagoto.SliceTest"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

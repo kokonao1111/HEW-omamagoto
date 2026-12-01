@@ -50,14 +50,11 @@ namespace Omamagoto.Testing
 
         void Update()
         {
+            // 再生中にスクリプトを読み直すと、ふつうのクラス（LocalEventSender）は空になる。そのときは作り直す（2026-12-01）
+            if (sender == null) sender = new LocalEventSender("mouse", GetComponent<EventRouter>());
             var keyboard = Keyboard.current;
             if (keyboard != null && keyboard.vKey.wasPressedThisFrame) SetTesting(!testing);
-            if (keyboard != null && keyboard.bKey.wasPressedThisFrame)
-            {
-                if (demo != null) demo.StopByUser();
-                boardKind = (boardKind + 1) % Kinds.Length;
-                sender.VegetablePosition(Kinds[boardKind], 0.5f, 0.5f, 0);
-            }
+            if (keyboard != null && keyboard.bKey.wasPressedThisFrame) NextBoardVegetable();
             if (!testing) return;
 
             if (keyboard != null && keyboard.nKey.wasPressedThisFrame) AddNext();
@@ -69,6 +66,20 @@ namespace Omamagoto.Testing
                 lastSent = Time.time;
             }
         }
+
+        /// <summary>まな板の野菜を、次の種類にかえる（B キー・テストのボタン）</summary>
+        public void NextBoardVegetable()
+        {
+            if (demo != null) demo.StopByUser();
+            boardKind = (boardKind + 1) % Kinds.Length;
+            sender.VegetablePosition(Kinds[boardKind], 0.5f, 0.5f, 0);
+        }
+
+        /// <summary>今まな板に出している野菜の名前</summary>
+        public string BoardVegetable => Kinds[boardKind];
+
+        /// <summary>コンロの野菜のテストを始める / やめる（V キー・テストのボタン）</summary>
+        public void ToggleTesting() => SetTesting(!testing);
 
         void SetTesting(bool on)
         {
@@ -88,7 +99,14 @@ namespace Omamagoto.Testing
             lastSent = -999;
         }
 
-        void AddNext()
+        /// <summary>コンロの野菜を 1 つ足す（N キー・テストのボタン）。テスト中でなければ、テストを始める</summary>
+        public void AddNext()
+        {
+            if (!testing) SetTesting(true);
+            AddNextKind();
+        }
+
+        void AddNextKind()
         {
             items.Add(new SeenItem { Item = Kinds[nextKind], X = 0.5f, Y = 0.1f });
             nextKind = (nextKind + 1) % Kinds.Length;
@@ -101,6 +119,7 @@ namespace Omamagoto.Testing
             if (mouse == null || camera == null) return;
             Vector2 pointer = mouse.position.ReadValue();
 
+            if (TestButtonPanel.IsOverPanel(pointer)) return; // テストのボタンを押しているときは、野菜をつかまない
             if (mouse.leftButton.wasPressedThisFrame) dragging = Nearest(camera, pointer);
             if (mouse.leftButton.wasReleasedThisFrame) dragging = -1;
             if (mouse.rightButton.wasPressedThisFrame)

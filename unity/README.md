@@ -110,6 +110,7 @@ router.OnCut += e => Debug.Log($"ピースが {e.Count} 個になった");
 
 - まず「**Omamagoto → くまを準備する**」（くまの FBX を Humanoid にする・動きを切り出す・マテリアルと動きの切りかえ表を作る。`Assets/Art/Characters/GuestBear/Unity/` にできる）。そのあと「**Omamagoto → お客さんの画面を作り直す**」で、シーンの `Customer` を作り直してシーンを保存する
 - くまのお店は、キッチンと同じシーンの、うしろの方（z = −20 m）にある。`CustomerCamera` が 2 台目のモニター（Display 2）に映す。エディターでは、Game ビューの左上で **Display 2** を選び、大きさを **1080 × 1920（縦長）** にすると見られる
+- お店は、Poly Haven（CC0）の家具・かざり（`Assets/Art/Models/Cafe/`）と写真の素材（寄せ木の床・しっくいのかべ・板の腰壁・麻のマット）で作る。足すときは `tools/fetch_polyhaven.py`
 - くまは椅子（座面 38 cm）に座り、テーブル（高さ 85 cm）の上に皿がのる。くまの動きは椅子なしで作られている（宙に座る）ので、くまを座面の高さに合わせて置いた
 - 流れ（`GuestBearView`）：待つ（座って待つ・ときどきそわそわ）→ `serve` で蓋をした料理がすべってくる → そわそわ待つ（料理の写真ができるまで。今は 3 秒の仮）→ 蓋が開く → 3 回、手を皿へのばして口へ運ぶ（IK）・料理が減る・もぐもぐ → 感想 → 待つ。`reset` で料理を下げる
 - 感想（`GuestReaction`）：`comment` で決める。good → 喜ぶ（85 点以上は拍手、ほかはグッド。ハートときらきら）、too_salty・burnt・undercooked など → しかめる（だめ出し。汗のしずく）、bland など → 普通（話す）。知らない comment は点数で決める。ふきだしに、ひとことと点数

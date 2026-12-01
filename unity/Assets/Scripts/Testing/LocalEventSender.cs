@@ -57,6 +57,12 @@ namespace Omamagoto.Testing
             Send(new ScreenEvent { Type = EventNames.Fire, Level = level });
         }
 
+        /// <summary>つまみの角度（度。「消」から右回り）で火の強さを送る（本物のつまみのように、回した分だけ強くなる）。段階（level）も付ける</summary>
+        public void FireAngle(float degrees)
+        {
+            Send(new ScreenEvent { Type = EventNames.Fire, Level = Kitchen.GasBurnerShape.LevelAtAngle(degrees), Angle = degrees });
+        }
+
         public void Serve(int score, string comment)
         {
             Send(new ScreenEvent { Type = EventNames.Serve, Score = score, Comment = comment });

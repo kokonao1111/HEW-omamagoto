@@ -23,15 +23,19 @@ def main():
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--workers", type=int, default=2,
+                    help="写真を読みこむ係の数。多いとメモリを使う（12-01、8 のままだと、Unity を開いたままのパソコンでメモリが足りずに止まった）")
     ap.add_argument("--device", default=None, help="mps / cpu / 0 …（省略時は自動）")
     ap.add_argument("--export-only", action="store_true")
+    ap.add_argument("--out", default="best", help="書き出す名前（models/<名前>.onnx と <名前>.json）。2026-12-01 に足した。"
+                    "best は前からのモデル（包丁・野菜）なので、新しいモデルは別の名前にする（例：kitchen）")
     args = ap.parse_args()
 
     import torch
     from ultralytics import YOLO
 
-    device = args.device or ("mps" if torch.backends.mps.is_available() else "cpu")
-    best = RUNS / "veg" / "weights" / "best.pt"
+    device = args.device or ("0" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    best = RUNS / args.out / "weights" / "best.pt"
 
     if not args.export_only:
         if not DATA.exists():
@@ -43,9 +47,10 @@ def main():
             epochs=args.epochs,
             imgsz=args.imgsz,
             batch=args.batch,
+            workers=args.workers,
             device=device,
             project=str(RUNS),
-            name="veg",
+            name=args.out,
             exist_ok=True,
             patience=25,
             # おもちゃ・室内向けの水増し: 明るさ/色味の変化を多めに
@@ -61,13 +66,14 @@ def main():
 
     onnx_path = Path(model.export(format="onnx", imgsz=args.imgsz, opset=12, simplify=True, dynamic=False))
     MODELS.mkdir(exist_ok=True)
-    shutil.copy(onnx_path, MODELS / "best.onnx")
+    out_onnx = MODELS / f"{args.out}.onnx"
+    shutil.copy(onnx_path, out_onnx)
     names = [model.names[i] for i in range(len(model.names))]
-    # ブラウザ側 (yolo.js) が読む設定: 入力サイズとクラス名
-    (MODELS / "model.json").write_text(
+    # ブラウザ側 (yolo.js) が読む設定: 入力サイズとクラス名（best のときは、前からの名前 model.json）
+    (MODELS / ("model.json" if args.out == "best" else f"{args.out}.json")).write_text(
         json.dumps({"imgsz": args.imgsz, "classes": names, "base": args.model}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(f"書き出し: {MODELS / 'best.onnx'} ({(MODELS / 'best.onnx').stat().st_size // 1024} KB)  classes={names}")
+    print(f"書き出し: {out_onnx} ({out_onnx.stat().st_size // 1024} KB)  classes={names}")
     print("ブラウザの「詳細設定 → 検出方法」で「自前モデル(YOLO)」を選ぶと使えます")
 
 

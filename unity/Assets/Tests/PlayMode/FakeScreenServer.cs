@@ -23,8 +23,12 @@ namespace Omamagoto.Tests
         public int Port { get; }
         public string Url => $"ws://localhost:{Port}/screen";
 
-        /// <summary>画面から届いたメッセージ（届いた順）</summary>
-        public List<string> Received { get; } = new List<string>();
+        /// <summary>画面から届いたメッセージ（届いた順）。別のスレッドで足されるので、読むたびに写しを返す</summary>
+        public List<string> Received
+        {
+            get { lock (received) return new List<string>(received); }
+        }
+        readonly List<string> received = new List<string>();
 
         /// <summary>今までに画面がつないできた回数</summary>
         public int ConnectionCount { get; private set; }
@@ -44,7 +48,9 @@ namespace Omamagoto.Tests
             listener = new TcpListener(IPAddress.Loopback, 0); // 0 = 空いているポートを使う
             listener.Start();
             Port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            _ = AcceptLoopAsync();
+            // Unity のメインスレッドでなく、別のスレッドで待つ（2026-12-01）。メインスレッドだと、await のたびに次のフレームまで待つので、
+            // あいさつを 1 バイトずつ読むと、画面を 1 秒に 60 回にしたとき 3 秒以上かかり、画面の側があきらめていた
+            _ = Task.Run(AcceptLoopAsync);
         }
 
         /// <summary>画面にメッセージを送る</summary>
@@ -143,7 +149,7 @@ namespace Omamagoto.Tests
                 WebSocketReceiveResult result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None);
                 if (result.MessageType == WebSocketMessageType.Close) return;
 
-                Received.Add(Encoding.UTF8.GetString(buffer, 0, result.Count)); // テストのメッセージは短いので 1 回で届く
+                lock (received) received.Add(Encoding.UTF8.GetString(buffer, 0, result.Count)); // テストのメッセージは短いので 1 回で届く
             }
         }
     }

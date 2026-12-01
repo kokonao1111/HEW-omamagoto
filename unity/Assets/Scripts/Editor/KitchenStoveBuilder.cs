@@ -114,15 +114,16 @@ namespace Omamagoto.Editor
             ribMesh.CombineMeshes(ribs.ToArray(), mergeSubMeshes: true, useMatrices: true);
             AddLocal(knob, "Ribs", SaveMesh(ribMesh, "StoveKnobRibs"), KitchenMaterials.KnobBlack, Vector3.zero, toFront);
 
-            // 持ち手：縦の棒。上のはしに白い印（火を消した所で真上を向く）
+            // 持ち手：縦の棒。上のはしに白い印（形は真上向きに作り、つまみごと KnobOffDegrees 回して「消」＝3 時の向きにする）
             Mesh grip = RoundedBoxMesh.Build(new Vector3(0.010f, 0.034f, 0.014f), 0.0035f, 4);
             AddLocal(knob, "Grip", SaveMesh(grip, "StoveKnobGrip"), KitchenMaterials.KnobBlack, new Vector3(0, 0, -0.022f), Quaternion.identity);
             Mesh mark = RoundedBoxMesh.Build(new Vector3(0.0022f, 0.009f, 0.0006f), 0.0003f, 2);
             AddLocal(knob, "GripMark", SaveMesh(mark, "StoveKnobMark"), KitchenMaterials.KnobMark, new Vector3(0, 0.0105f, -0.0291f), Quaternion.identity);
+            knob.localRotation = Quaternion.Euler(0, 0, GasBurnerShape.KnobOffDegrees); // 再生していないときも「消」の向きで見せる
             return knob;
         }
 
-        /// <summary>つまみのまわりの黒い印：真上が「消」（白抜きの輪）、左へ「強」「中」「弱」（だんだん小さい点）</summary>
+        /// <summary>つまみのまわりの黒い印：3 時の向きが「消」（白抜きの輪）、そこから右回りに「弱」「中」「強」（だんだん大きい点）</summary>
         static void BuildKnobPrint(Transform stove, Vector3 centerMm)
         {
             Mesh offRing = LatheMesh.Build(new[] { Part(Mm(2.6f, 0), Mm(2.6f, 0.3f), Mm(1.6f, 0.3f), Mm(1.6f, 0)) }, 24);
@@ -131,7 +132,7 @@ namespace Omamagoto.Editor
             for (int level = 0; level < GasBurnerShape.KnobDegrees.Length; level++)
             {
                 float rad = GasBurnerShape.KnobDegrees[level] * Mathf.Deg2Rad;
-                var offset = new Vector3(-Mathf.Sin(rad), 0, Mathf.Cos(rad)) * 30f; // 前から見て、真上から左回り
+                var offset = new Vector3(Mathf.Cos(rad), 0, GasBurnerShape.KnobTurnSign * Mathf.Sin(rad)) * 30f; // 前から見て、3 時の向き（右）から KnobTurnSign の向き（右回り）
                 Mesh mesh = level == 0
                     ? offRing
                     : LatheMesh.Build(new[] { Part(Mm(dotRadius[level], 0), Mm(dotRadius[level], 0.3f), Mm(0, 0.3f)) }, 24);

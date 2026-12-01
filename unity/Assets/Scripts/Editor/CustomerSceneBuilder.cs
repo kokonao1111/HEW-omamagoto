@@ -30,8 +30,8 @@ namespace Omamagoto.Editor
         const float SeatHeight = 0.38f;      // 椅子の座面の高さ
         const float BearSeatOffset = 0.09f;  // くまの根元 → おしりの下
         const float TableHeight = 0.85f;     // テーブルの上面（大きなくまに合わせて高め）
-        const float TableRadius = 0.4f;
-        const float TableCenterZ = 1.0f;     // テーブルの真ん中（くまのおなかの前が 0.6 m）
+        const float TableRadius = 0.5f;
+        const float TableCenterZ = 1.12f;    // テーブルの真ん中（ふちが、くまのおなかの前 0.62 m）
         const float PlateZ = 0.78f;          // 皿の真ん中（くまの手がとどく所）
         const float PlateRadius = 0.13f;
 
@@ -62,10 +62,12 @@ namespace Omamagoto.Editor
             var furniture = Group(root, "Furniture");
             BuildChair(furniture);
             BuildTable(furniture);
+            BuildDecor(Group(root, "Decor"));
             var dish = BuildDish(Group(root, "Dish"));
             var bear = BuildBear(root, bearModel, bearMaterial, controller);
             BuildLights(root);
             root.position = Origin;
+            EnsureReflectionProbe();
             var camera = BuildCamera(root);
             var bubble = BuildBubble(root, camera, bear);
             AddGuestBearView(bear, router, dish, bubble);
@@ -81,56 +83,115 @@ namespace Omamagoto.Editor
 
         // ---------------- お店 ----------------
 
+        const string CafeModels = "Assets/Art/Models/Cafe/";
+        const float BackWallZ = -1.0f;   // くまのうしろのかべ
+        const float SideWallX = 1.8f;    // 左右のかべ
+        const float WainscotHeight = 0.95f;
+
+        /// <summary>
+        /// くまのお店（12-01 に「キッチンと同じくらいリアルに」した）：ヘリンボーンの寄せ木の床、クリーム色のしっくいのかべ、
+        /// 下にこげ茶の板の腰壁・腰壁の上の横木（チェアレール）・はば木。写真の素材は Poly Haven（CC0）
+        /// </summary>
         static void BuildRoom(Transform parent)
         {
-            // 床（4 × 4 m）と、くまのうしろ・左右のかべ。かべの下に木の板
             RoundedBox(parent, "CafeFloor", P(0, -0.01f, 0.6f), S(4.2f, 0.02f, 4.2f), 0, KitchenMaterials.CafeFloor);
-            RoundedBox(parent, "CafeWallBack", P(0, 1.5f, -1.0f), S(4.2f, 3f, 0.05f), 0, KitchenMaterials.CafeWall);
-            RoundedBox(parent, "CafeWallLeft", P(-1.8f, 1.5f, 0.6f), S(0.05f, 3f, 3.2f), 0, KitchenMaterials.CafeWall);
-            RoundedBox(parent, "CafeWallRight", P(1.8f, 1.5f, 0.6f), S(0.05f, 3f, 3.2f), 0, KitchenMaterials.CafeWall);
-            RoundedBox(parent, "WainscotBack", P(0, 0.45f, -0.96f), S(3.6f, 0.9f, 0.03f), 4, KitchenMaterials.CafeWainscot);
-            RoundedBox(parent, "WainscotLeft", P(-1.76f, 0.45f, 0.6f), S(0.03f, 0.9f, 3.2f), 4, KitchenMaterials.CafeWainscot);
-            RoundedBox(parent, "WainscotRight", P(1.76f, 0.45f, 0.6f), S(0.03f, 0.9f, 3.2f), 4, KitchenMaterials.CafeWainscot);
+            RoundedBox(parent, "CafeWallBack", P(0, 1.5f, BackWallZ - 0.025f), S(4.2f, 3f, 0.05f), 0, KitchenMaterials.CafeWall);
+            RoundedBox(parent, "CafeWallLeft", P(-SideWallX - 0.025f, 1.5f, 0.6f), S(0.05f, 3f, 3.2f), 0, KitchenMaterials.CafeWall);
+            RoundedBox(parent, "CafeWallRight", P(SideWallX + 0.025f, 1.5f, 0.6f), S(0.05f, 3f, 3.2f), 0, KitchenMaterials.CafeWall);
+
+            // 腰壁（板）・横木・はば木。うしろと左右のかべにそって
+            var dark = KitchenMaterials.CafeTable;
+            float back = BackWallZ, inner = SideWallX;
+            RoundedBox(parent, "WainscotBack", P(0, WainscotHeight / 2, back + 0.012f), S(2 * inner, WainscotHeight, 0.024f), 2, KitchenMaterials.CafeWainscot);
+            RoundedBox(parent, "ChairRailBack", P(0, WainscotHeight + 0.02f, back + 0.03f), S(2 * inner, 0.05f, 0.04f), 8, dark);
+            RoundedBox(parent, "BaseboardBack", P(0, 0.055f, back + 0.035f), S(2 * inner, 0.11f, 0.022f), 4, dark);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                string name = side < 0 ? "Left" : "Right";
+                float x = side * (inner - 0.012f);
+                RoundedBox(parent, "Wainscot" + name, P(x, WainscotHeight / 2, 0.6f), S(0.024f, WainscotHeight, 3.2f), 2, KitchenMaterials.CafeWainscot);
+                RoundedBox(parent, "ChairRail" + name, P(side * (inner - 0.03f), WainscotHeight + 0.02f, 0.6f), S(0.04f, 0.05f, 3.2f), 8, dark);
+                RoundedBox(parent, "Baseboard" + name, P(side * (inner - 0.035f), 0.055f, 0.6f), S(0.022f, 0.11f, 3.2f), 4, dark);
+            }
         }
 
-        /// <summary>木の椅子（座面・4 本の脚・背もたれ）。くまのおしりの下が座面にのる</summary>
+        /// <summary>
+        /// Poly Haven（CC0）の 3D モデルを置く。scale は大きさ（x・y・z）、yaw は上から見た向き（度）。
+        /// 見つからなければ null（そのまま進める）
+        /// </summary>
+        static Transform PlaceModel(Transform parent, string file, Vector3 position, float yaw, Vector3 scale)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(CafeModels + file + ".glb");
+            if (asset == null)
+            {
+                Debug.LogWarning($"お店のモデルがない：{file}.glb（tools/fetch_polyhaven.py で取る）");
+                return null;
+            }
+            var model = (GameObject)PrefabUtility.InstantiatePrefab(asset, parent);
+            model.transform.localPosition = position;
+            model.transform.localRotation = Quaternion.Euler(0, yaw, 0);
+            model.transform.localScale = scale;
+            foreach (var part in model.GetComponentsInChildren<Transform>()) part.gameObject.isStatic = true;
+            return model.transform;
+        }
+
+        /// <summary>モデルの大きさ（m。置いたあとの見た目の箱）</summary>
+        static Bounds ModelBounds(Transform model)
+        {
+            var renderers = model.GetComponentsInChildren<Renderer>();
+            Bounds bounds = renderers[0].bounds;
+            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            return bounds;
+        }
+
+        /// <summary>
+        /// 木の椅子（Poly Haven の dining_chair_02。座面 45 cm）を、くまの座面の高さ（SeatHeight）に合わせて小さくする。
+        /// 背もたれは、くまの背中（根元から 25 cm うしろ）より少しうしろ
+        /// </summary>
         static void BuildChair(Transform parent)
         {
-            var chair = Group(parent, "Chair");
-            const float seat = 0.5f, thickness = 0.04f;
-            RoundedBox(chair, "ChairSeat", P(0, SeatHeight - thickness / 2, 0.05f), S(seat, thickness, seat), 8, KitchenMaterials.CafeChair);
-            foreach (float x in new[] { -0.21f, 0.21f })
-            {
-                foreach (float z in new[] { -0.16f, 0.26f })
-                {
-                    RoundedBox(chair, "ChairLeg", P(x, (SeatHeight - thickness) / 2, z), S(0.04f, SeatHeight - thickness, 0.04f), 6, KitchenMaterials.CafeChair);
-                }
-            }
-            // 背もたれ（くまの背中のうしろ）
-            RoundedBox(chair, "ChairBackPostL", P(-0.21f, SeatHeight + 0.3f, -0.18f), S(0.04f, 0.6f, 0.04f), 6, KitchenMaterials.CafeChair);
-            RoundedBox(chair, "ChairBackPostR", P(0.21f, SeatHeight + 0.3f, -0.18f), S(0.04f, 0.6f, 0.04f), 6, KitchenMaterials.CafeChair);
-            RoundedBox(chair, "ChairBackRail", P(0, SeatHeight + 0.5f, -0.18f), S(0.46f, 0.12f, 0.03f), 6, KitchenMaterials.CafeChair);
+            const float modelSeat = 0.45f; // 11-30 に、上を向いた面の高さを数えて測った
+            PlaceModel(parent, "dining_chair_02", new Vector3(0, 0, -0.05f), 0, Vector3.one * (SeatHeight / modelSeat));
         }
 
-        /// <summary>丸いテーブル（1 本脚）と、白いランチョンマット</summary>
+        /// <summary>
+        /// 丸い木のテーブル（Poly Haven の round_wooden_table_01。直径 140・高さ 101 cm）を、高さ TableHeight・直径 2 × TableRadius にする。
+        /// 上に、麻のランチョンマット
+        /// </summary>
         static void BuildTable(Transform parent)
         {
-            var table = Group(parent, "Table");
-            var top = new[]
+            var table = PlaceModel(parent, "round_wooden_table_01", new Vector3(0, 0, TableCenterZ), 0, Vector3.one);
+            if (table != null)
             {
-                Part(Mm(0, 0), Mm(TableRadius * 1000 - 6, 0)),
-                Part(Mm(TableRadius * 1000 - 6, 0), Mm(TableRadius * 1000, 6), Mm(TableRadius * 1000, 24), Mm(TableRadius * 1000 - 6, 30)),
-                Part(Mm(TableRadius * 1000 - 6, 30), Mm(0, 30)),
-            };
-            Lathe(table, "TableTop", top, P(0, TableHeight - 0.03f, TableCenterZ), KitchenMaterials.CafeTable);
-            var pedestal = new[]
-            {
-                Part(Mm(0, 0), Mm(220, 0)),
-                Part(Mm(220, 0), Mm(220, 20), Mm(60, 45)),
-                Part(Mm(60, 45), Mm(35, 80), Mm(35, (TableHeight - 0.03f) * 1000)),
-            };
-            Lathe(table, "TablePedestal", pedestal, P(0, 0, TableCenterZ), KitchenMaterials.IronBlack);
-            RoundedBox(table, "PlaceMat", P(0, TableHeight + 0.001f, PlateZ), S(0.42f, 0.002f, 0.3f), 10, KitchenMaterials.TableCloth);
+                Bounds b = ModelBounds(table);
+                table.localScale = new Vector3(TableRadius * 2 / b.size.x, TableHeight / b.max.y, TableRadius * 2 / b.size.z);
+            }
+            RoundedBox(parent, "PlaceMat", P(0, TableHeight + 0.001f, PlateZ), S(0.44f, 0.002f, 0.31f), 10, KitchenMaterials.TableCloth);
+        }
+
+        /// <summary>
+        /// かざり（カメラに映る、くまのうしろのかべのまわり。縦長の画面で、かべは左右 ±1.07 m・高さ 2.5 m まで見える）：
+        /// 左に大きな鉢植えと金の額（町の絵）、右に飾り棚（びん・水差し・花びん・小さな鉢植え）と風景の額、頭の上に時計、テーブルに小さな鉢植え。カメラは鏡のように左右が逆に映る（くまの右が画面の左）
+        /// </summary>
+        static void BuildDecor(Transform parent)
+        {
+            float wall = BackWallZ + 0.03f;
+            PlaceModel(parent, "potted_plant_01", new Vector3(-0.85f, 0, BackWallZ + 0.4f), 20, Vector3.one);
+            // 額の絵（hanging_picture_frame_01・02 は黒いガラスのような絵で、光が映りこむだけだったので使わない）
+            PlaceModel(parent, "fancy_picture_frame_02", new Vector3(-0.82f, 1.85f, wall), 0, Vector3.one); // 金の額・町の絵（画面の右）
+            PlaceModel(parent, "fancy_picture_frame_01", new Vector3(0.85f, 1.92f, wall), 0, Vector3.one);  // 風景の絵（画面の左、棚の上）
+            PlaceModel(parent, "wall_clock", new Vector3(0, 2.08f, wall), 0, Vector3.one);                  // 頭の上の時計
+
+            // 飾り棚（幅 108 cm を左右に向ける。棚板は 5・38・79・117 cm）
+            const float shelfX = 0.88f, shelfZ = BackWallZ + 0.03f + 0.37f / 2;
+            PlaceModel(parent, "wooden_display_shelves_01", new Vector3(shelfX, 0, shelfZ), 90, Vector3.one);
+            PlaceModel(parent, "wine_bottles_01", new Vector3(shelfX + 0.3f, 0.39f, shelfZ), 0, Vector3.one * 0.9f);
+            PlaceModel(parent, "jug_01", new Vector3(shelfX - 0.2f, 0.79f, shelfZ), -30, Vector3.one);
+            PlaceModel(parent, "ceramic_vase_01", new Vector3(shelfX + 0.25f, 0.79f, shelfZ), 0, Vector3.one * 0.8f);
+            PlaceModel(parent, "potted_plant_04", new Vector3(shelfX, 1.17f, shelfZ), 40, Vector3.one);
+
+            // テーブルの上の小さな鉢植え（くまの左手のおく）
+            PlaceModel(parent, "potted_plant_04", new Vector3(-0.32f, TableHeight, TableCenterZ + 0.1f), 0, Vector3.one * 0.9f);
         }
 
         // ---------------- 料理 ----------------
@@ -363,8 +424,8 @@ namespace Omamagoto.Editor
             lamp.transform.localPosition = new Vector3(0.2f, 2.3f, 1.1f);
             lamp.type = LightType.Point;
             lamp.color = new Color(1f, 0.85f, 0.66f);
-            lamp.intensity = 4f;
-            lamp.range = 5f;
+            lamp.intensity = 6f;
+            lamp.range = 6f;
             lamp.shadows = LightShadows.Soft;
 
             // 前からの、やわらかい明かり（くまの顔が暗くならないように）
@@ -373,9 +434,38 @@ namespace Omamagoto.Editor
             fill.transform.localPosition = new Vector3(-0.6f, 1.6f, 2.6f);
             fill.type = LightType.Point;
             fill.color = new Color(1f, 0.95f, 0.88f);
-            fill.intensity = 2f;
-            fill.range = 5f;
+            fill.intensity = 3.5f;
+            fill.range = 6f;
             fill.shadows = LightShadows.None;
+
+            // かべを照らす、あたたかい明かり（くまのうしろのかべ・額・棚が暗くならないように）
+            var wash = new GameObject("WallWashLight").AddComponent<Light>();
+            wash.transform.SetParent(parent, false);
+            wash.transform.localPosition = new Vector3(0, 2.4f, BackWallZ + 1.5f); // かべから少しはなして、むらなく照らす（近いと、額の所だけ白く飛んだ）
+            wash.type = LightType.Point;
+            wash.color = new Color(1f, 0.88f, 0.72f);
+            wash.intensity = 2.5f;
+            wash.range = 5f;
+            wash.shadows = LightShadows.Soft;
+        }
+
+        /// <summary>
+        /// お店の映り込み（皿・フォーク・床・額のガラスに、お店が映る）。キッチンと同じく `Customer` の外に置いて使い回す
+        /// （作り直すたびに消して作ると、描画がエラーになって画面が真っ白になることがある）
+        /// </summary>
+        static void EnsureReflectionProbe()
+        {
+            const string probeName = "CustomerReflectionProbe";
+            var existing = GameObject.Find(probeName);
+            var probe = existing != null ? existing.GetComponent<ReflectionProbe>() : new GameObject(probeName).AddComponent<ReflectionProbe>();
+            probe.transform.position = Origin + new Vector3(0, 1.2f, 0.6f);
+            probe.size = new Vector3(2 * SideWallX, 2.6f, 3.4f);
+            probe.boxProjection = true;
+            probe.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+            probe.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
+            probe.timeSlicingMode = UnityEngine.Rendering.ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+            probe.resolution = 256;
+            probe.importance = 2;
         }
 
         /// <summary>縦のモニター用のカメラ（2 台目のモニター）。くまの正面の少し上から、くまとテーブルを映す</summary>
@@ -384,11 +474,11 @@ namespace Omamagoto.Editor
             var cameraObject = new GameObject("CustomerCamera");
             cameraObject.transform.SetParent(parent, false);
             var camera = cameraObject.AddComponent<Camera>();
-            // 縦長の画面に、くまの頭の上（ふきだしの場所）からテーブルの脚までが入るように（11-30 に縦長の絵で決めた）
-            Vector3 eye = Origin + new Vector3(0, 1.5f, 3.7f);
-            Vector3 lookAt = Origin + new Vector3(0, 0.95f, 0.35f);
+            // 少し上から見下ろす（12-01。テーブルの上の料理がよく見えるように。前は低くて、画面の下半分がテーブルの脚だった）
+            Vector3 eye = Origin + new Vector3(0, 2.05f, 3.3f);
+            Vector3 lookAt = Origin + new Vector3(0, 1.0f, 0.5f);
             cameraObject.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(lookAt - eye));
-            camera.fieldOfView = 44; // 縦の画角（縦長の画面）
+            camera.fieldOfView = 46; // 縦の画角（縦長の画面）
             camera.nearClipPlane = 0.05f;
             camera.farClipPlane = 20f;
             camera.targetDisplay = 1; // 2 台目のモニター

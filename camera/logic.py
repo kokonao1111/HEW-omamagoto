@@ -86,11 +86,19 @@ class GameLogic:
             voted = self._majority()
             for (zone, item), n in voted.items():
                 prev = self.confirmed.get((zone, item), 0)
-                # 0→1 は「置いた」なので切断ではない。1→2 のように増えたときだけ切断
-                if zone == "board" and prev >= 1 and n > prev:
+                # 0→1 は「置いた」なので切断ではない。1→2 のように増えたときだけ切断。
+                # 0→2 のように、はじめから 2 つ以上見えたときは「切ってある物を置いた」として切断にする
+                # （おもちゃは野菜ごとに 1 つなので、同じ野菜が 2 つ見えたら、切ってある。12-01：画面だけ丸ごとのままだった）
+                if zone == "board" and n > prev and (prev >= 1 or n >= 2):
                     events.append({"event": "cut", "item": item, "count": n})
                 if zone in ("pan", "plate") and n > prev:
-                    events.append({"event": "add", "item": item, "zone": zone, "count": n - prev})
+                    # まな板の上の同じ物が、そのぶん減ったときだけ「入れた」（12-01）。
+                    # 前は、はじめからフライパンにあった物を、はじめて見つけたときも add を送り、Unity がまな板の野菜をフライパンへ飛ばした
+                    board_prev = self.confirmed.get(("board", item), 0)
+                    board_now = voted.get(("board", item), 0)
+                    moved = min(n - prev, board_prev - board_now)
+                    if moved > 0:
+                        events.append({"event": "add", "item": item, "zone": zone, "count": moved})
             # 消えたものは 0 に
             for key in list(self.confirmed):
                 if key not in voted:
@@ -115,7 +123,11 @@ class GameLogic:
 
     @staticmethod
     def _knife_ends(d, hands):
-        """包丁の枠の長辺の両端を求め、手に近い方を柄尻、遠い方を刃先とする"""
+        """包丁の枠の長辺の両端を求め、手に近い方を柄尻、遠い方を刃先とする。
+        2026-12-01：枠の中の色から本当の向き（ななめも）を測れたとき（main.py が d.ends に入れる。knife_angle.py）は、それを使う"""
+        ends = getattr(d, "ends", None)
+        if ends:
+            return ends
         cx, cy = d.center
         w, h = d.size
         if w >= h:

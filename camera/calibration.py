@@ -65,7 +65,7 @@ class Calibration:
             color = ZONE_COLORS.get(zid, (200, 200, 200))
             cv2.polylines(img, [np.int32(pts)], True, color, 2)
             name = next((n for i, n, _ in ZONES if i == zid), zid)
-            cv2.putText(img, zid, (pts[0][0] + 6, pts[0][1] + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+            cv2.putText(img, zid, (int(pts[0][0]) + 6, int(pts[0][1]) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)  # 小数でも描けるように（12-01）
         return img
 
     # ---------- 対話式の設定 ----------

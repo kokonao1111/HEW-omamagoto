@@ -60,6 +60,9 @@ namespace Omamagoto.Network
         void Awake()
         {
             router = GetComponent<EventRouter>();
+            // 画面は 1 秒に 60 回までにする（2026-12-01）。エディターで再生すると 1 秒に 1000 回近く描いて GPU を使い切り、
+            // 同じ PC で動かすカメラの学習モデル（同じ GPU）がおそくなった。モニターも 60 回なので、見た目は変わらない
+            if (Application.targetFrameRate <= 0 || Application.targetFrameRate > 60) Application.targetFrameRate = 60;
         }
 
         void OnEnable()

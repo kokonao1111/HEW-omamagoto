@@ -26,7 +26,9 @@ namespace Omamagoto.Editor
 
         /// <summary>
         /// にんじんをかくす（2026-11-24 ユーザーの希望。カメラで見たピーマン・ブロッコリーをコンロで試している間）。
-        /// まな板は 11-30 にまた出した（真ん中の、塩・こしょうの手前）。false にして作り直すと、にんじんも出る
+        /// まな板は 11-30 にまた出した（真ん中の、塩・こしょうの手前）。false にして作り直すと、にんじんも出る。
+        /// 2026-12-01：まな板のにんじんは、本番のモデル（BoardVegetableView）を使うとユーザーが決めた。この仮のにんじん（CarrotView）は
+        /// かくしたままにする（出すと、にんじんの position に両方が反応して 2 本出る）
         /// </summary>
         const bool HideCarrot = true;
 
@@ -163,11 +165,14 @@ namespace Omamagoto.Editor
                 entry.FindPropertyRelative("item").stringValue = item;
                 entry.FindPropertyRelative("model").objectReferenceValue = model;
                 entry.FindPropertyRelative("lieDown").boolValue = lieDown;
+                entry.FindPropertyRelative("scale").floatValue = SizeOf(item);
             }
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
             // カメラなしで試す用：V キーで、マウスで野菜を動かす（items を送る）
             if (router.GetComponent<VegetableTestSender>() == null) router.gameObject.AddComponent<VegetableTestSender>();
+            // マウスで押せるテストのボタン（F2 キーで出す / 消す。中身はキーの操作と同じ）
+            if (router.GetComponent<TestButtonPanel>() == null) router.gameObject.AddComponent<TestButtonPanel>();
         }
 
         /// <summary>
@@ -184,6 +189,8 @@ namespace Omamagoto.Editor
             ("corn", "corn", "whole_corn", "corn_halves", true),
             ("chili", "chili", "whole_chili", "chili_halves", true),
             ("napa_cabbage", "napa_cabbage", "whole_napa_cabbage", "napa_cabbage_halves", true),
+            // レタス（カメラの学習モデル kitchen.onnx が見つける。2026-12-01）。レタスのモデルがまだないので、白菜のモデルで代わりに出す
+            ("lettuce", "napa_cabbage", "whole_napa_cabbage", "napa_cabbage_halves", true),
         };
 
         static GameObject LoadVegetable(string folder, string file)
@@ -214,9 +221,16 @@ namespace Omamagoto.Editor
                 entry.FindPropertyRelative("whole").objectReferenceValue = wholeModel;
                 entry.FindPropertyRelative("halves").objectReferenceValue = LoadVegetable(folder, halves);
                 entry.FindPropertyRelative("lieDown").boolValue = lieDown;
+                entry.FindPropertyRelative("scale").floatValue = SizeOf(item);
             }
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
+
+        /// <summary>
+        /// 野菜ごとの大きさの倍率。レタスは白菜のモデルで代わりに出すので、おもちゃのレタス（8 cm くらい）に合わせて小さくする
+        /// （そのままだとフライパンからはみ出した。2026-12-01）
+        /// </summary>
+        static float SizeOf(string item) => item == "lettuce" ? 0.5f : 1f;
 
         /// <summary>にんじん（仮。野菜はチームで作ったモデルに入れかえる予定）</summary>
         static void BuildCarrot(Transform parent, EventRouter router, PanView pan)
