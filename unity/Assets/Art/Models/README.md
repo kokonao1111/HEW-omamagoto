@@ -54,6 +54,20 @@ Art/Models/
 - とうもろこしは、原点が底より 9 mm 上にある（少し沈んで見える）
 - 透明（たまねぎ）・クリアコート（なす・とうがらし・ピーマン・とうもろこし）の材質は、URP では元のとおりには出ないことがある（まだ見た目は確かめていない）
 
+### Cafe/（くまのお店の家具・かざり。Poly Haven・CC0。2026-12-01）
+
+| ファイル | 中身 | お店での使い方 |
+| --- | --- | --- |
+| `round_wooden_table_01.glb` | 丸い木のテーブル（直径 140・高さ 101 cm） | 直径 1 m・高さ 85 cm に縮めて、くまのテーブル |
+| `dining_chair_02.glb` | 木の椅子（座面 45 cm） | 座面 38 cm に縮めて、くまの椅子 |
+| `potted_plant_01.glb`・`potted_plant_04.glb` | 大きな鉢植え（高さ 135 cm）・小さな多肉植物 | かべぎわ・飾り棚・テーブルの上 |
+| `fancy_picture_frame_01.glb`・`_02.glb` | 金の額の風景の絵・町の絵 | うしろのかべ |
+| `wooden_display_shelves_01.glb` | 木の飾り棚（棚板 5・38・79・117 cm） | うしろのかべの右 |
+| `wall_clock.glb`・`jug_01.glb`・`wine_bottles_01.glb`・`ceramic_vase_01.glb` | 時計・水差し・ワインのびん・花びん | かべ・棚の上 |
+
+- 取り方：`unity/tools/fetch_polyhaven.py model <名前> Cafe`（glTF の 1k を、画像も入れた 1 つの .glb にまとめる）。写真の素材は `texture <名前>`（2k。mask も作る）
+- 置き方は `Assets/Scripts/Editor/CustomerSceneBuilder.cs`（`BuildChair`・`BuildTable`・`BuildDecor`）
+
 ## 足すときの手順
 
 1. ライセンスを確かめる。使ってよいのは **CC0 か、チームの自作**だけ
