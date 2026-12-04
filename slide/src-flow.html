@@ -1,0 +1,1069 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>ブリブリクッキング 流れ版</title>
+<meta name="description" content="ブリブリクッキングの中間発表スライド。何ができて、どう遊ぶかの流れを中心にした版です。">
+<!-- @@FONTS@@ -->
+<style></style>
+<!-- @@/FONTS@@ -->
+<style>
+/* VOICE work: 学校の中間発表。4分半〜5分、会場の後ろからでも読める
+   IDEA  おもちゃのキッチン。白い紙に、おもちゃのような明るい原色
+   PICTURE 技術構成の図を、話に合わせて1つずつ組み立てる
+   COLOUR 白 #fff、黒 #16181d、赤 #e8202a（作品・強調・×）、緑 #10a050（○）、黄 #ffd23f（おもちゃのキッチン）、グレーは色みなし
+   TYPE  LINE Seed JP（Deck Sans）400/700/800、JSONだけ IBM Plex Mono（Deck Mono）
+   LAYOUT 1920×1080 固定のステージを画面に合わせて拡大縮小。縦向きのスマホでは下に操作バー */
+:root{
+  color-scheme:light;
+  --bg:#ffffff; --ink:#16181d; --sub:#5b616b; --faint:#c3c7ce; --rule:#e5e7eb;
+  --o:#e8202a; --o-bg:#ffe4e4; --a:#10a050; --a-bg:#dcf5e6; --warn:#e8202a; --b:#1f6feb; --y:#f5b800; --y-bg:#fff3c4;
+  --hl-a:#dcf5e6; --hl-o:#ffe4e4;
+  --chip:#f1f3f5; --box:#ffffff; --box-bd:#d3d7de; --wood:#fff3c4; --wood-bd:#f5c518;
+  --desk:#fff8db; --scr:#16181d; --scr-bd:#000; --scr-ink:#d3d7de;
+  --sans:"Deck Sans","LINE Seed JP","Hiragino Sans","Noto Sans JP",sans-serif;
+  --mono:"Deck Mono","IBM Plex Mono","SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
+body{font-family:var(--sans);font-weight:400;font-feature-settings:"palt" 1;font-kerning:normal;
+  text-autospace:no-autospace;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+#vp{position:fixed;inset:0;overflow:hidden}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center;overflow:hidden;background:var(--bg)}
+
+/* ---------- frames ---------- */
+.f{position:absolute;inset:0;padding:0 210px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:64px}
+.f.c{align-items:center;text-align:center}
+.f.roomy{gap:88px}
+.f.abs{padding:0;display:block}
+[data-k]{transform-origin:0 0}
+.g{display:inline-block;white-space:pre;position:relative}
+
+/* type scale — display 190 / title 150 / lead 88 / item 72 / body 56 / small 40 */
+.display{font-size:190px;font-weight:800;letter-spacing:-.02em;line-height:1.1;white-space:nowrap}
+.title{font-size:150px;font-weight:800;letter-spacing:-.02em;line-height:1.1;white-space:nowrap}
+.lead{font-size:88px;font-weight:700;letter-spacing:-.01em;line-height:1.4}
+.item{font-size:72px;font-weight:700;letter-spacing:-.01em;line-height:1.3;white-space:nowrap}
+.body{font-size:56px;font-weight:700;color:var(--sub);line-height:1.5}
+.nowrap{white-space:nowrap}
+.o{color:var(--o)} .a{color:var(--a)} .warn{color:var(--warn)} .sub{color:var(--sub)} .faint{color:var(--faint)}
+
+/* section label, top-left, same place on every slide */
+.hd{position:absolute;left:120px;top:76px;display:flex;align-items:center;gap:20px;font-size:44px;font-weight:700;color:var(--sub);white-space:nowrap}
+.hd::before{content:"";width:18px;height:18px;border-radius:50%;background:var(--o)}
+.hd .draft{font-size:30px;color:var(--warn);border:3px solid var(--warn);border-radius:999px;padding:2px 16px 4px;margin-left:8px}
+
+/* marker (drawn by the engine) */
+.mark{position:absolute}
+.mark.a{background:var(--hl-a)} .mark.o{background:var(--hl-o)}
+
+/* callouts (overlay) */
+.call{position:absolute;z-index:5;font-family:var(--sans);font-size:48px;font-weight:700;line-height:1;white-space:nowrap;
+  padding:16px 28px 18px;border-radius:18px;background:var(--ink);border-color:var(--ink);color:#fff}
+.call::after{content:"";position:absolute;left:var(--tl,calc(50% - 14px));bottom:-13px;border:14px solid transparent;border-bottom:none;border-top-color:inherit}
+.call.below::after{bottom:auto;top:-13px;border:14px solid transparent;border-top:none;border-bottom-color:inherit}
+.call.warn{background:var(--warn);border-color:var(--warn)} .call.a{background:var(--a);border-color:var(--a)} .call.o{background:var(--o);border-color:var(--o)}
+
+/* ---------- title ---------- */
+.ttl{display:flex;flex-direction:column;align-items:center;gap:40px}
+.ttl .row{display:flex;align-items:baseline;gap:10px}
+.tag{display:inline-block;font-size:52px;font-weight:700;line-height:1;padding:.36em .8em .4em;border-radius:999px;background:var(--o);color:#fff}
+
+/* ---------- process chips ---------- */
+.flow{display:flex;align-items:center;gap:34px}
+.chip{display:inline-block;font-size:72px;font-weight:700;line-height:1;padding:.32em .6em .36em;border-radius:.4em;background:var(--chip);white-space:nowrap}
+.chip.dish{background:var(--ink);color:#fff}
+.chip.dim{color:var(--faint);background:#f6f7f9}
+.chip.dish.dim{background:#eceef1;color:#b3b8c0}
+.chip.good{background:var(--a-bg);color:var(--a)}
+.ar{font-size:64px;font-weight:700;color:var(--faint)}
+.arlab{display:flex;flex-direction:column;align-items:center;gap:6px}
+.arlab .lb{font-size:40px;font-weight:700;color:var(--sub)}
+
+/* ---------- comparison table ---------- */
+.cmp{display:grid;grid-template-columns:auto 270px 270px;align-items:center;row-gap:0;position:relative}
+.cmp .ch{font-size:56px;font-weight:800;text-align:center;padding:0 0 34px;white-space:nowrap}
+.cmp .rh{font-size:64px;font-weight:700;padding:30px 60px 30px 0;white-space:nowrap}
+.cmp .cell{display:flex;justify-content:center;align-items:center;height:150px}
+.cmp .line{grid-column:1/-1;height:3px;background:var(--rule)}
+.ic{width:96px;height:96px;display:block}
+.ic.ok{stroke:var(--a)} .ic.ng{stroke:var(--warn)} .ic.dim{stroke:var(--faint)}
+.ic path,.ic circle{fill:none;stroke-width:13;stroke-linecap:round}
+.colbg{position:absolute;background:var(--o-bg);border-radius:36px}
+
+/* ---------- product steps ---------- */
+.steps{display:flex;flex-direction:column;gap:40px}
+.st{display:flex;align-items:center;gap:40px;font-size:76px;font-weight:700;letter-spacing:-.01em;line-height:1.2;white-space:nowrap}
+.st .n{flex:none;width:100px;height:100px;border-radius:50%;background:var(--o);color:#fff;display:flex;align-items:center;justify-content:center;font-size:56px;font-weight:800}
+
+/* ---------- system diagram (absolute, stage px) ---------- */
+.nd{position:absolute;background:var(--box);border:3px solid var(--box-bd);border-radius:32px}
+.nd.wood{background:var(--wood);border-color:var(--wood-bd);border-radius:40px}
+.nd.hot{background:var(--o-bg);border-color:var(--o)}
+.nd.dim{background:var(--bg);border-color:var(--rule)}
+.ndl{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+.ndl.top{justify-content:flex-start;padding-top:30px}
+.ndt{font-size:56px;font-weight:800;line-height:1.1;white-space:nowrap}
+.nds{font-size:34px;font-weight:700;color:var(--sub);line-height:1.2;white-space:nowrap}
+.ndx{font-size:30px;font-weight:700;color:var(--o);line-height:1.2;white-space:nowrap}
+.ktl{font-size:40px;font-weight:800;color:var(--ink);white-space:nowrap}
+.toy{position:absolute;background:#fff;border:3px solid var(--wood-bd);border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.toy .v{font-size:48px;font-weight:800;line-height:1.1;white-space:nowrap}
+.toy .w{font-size:27px;font-weight:700;color:var(--sub);white-space:nowrap}
+.arrow{position:absolute;overflow:visible}
+.arrow path{fill:none;stroke:var(--sub);stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.arrow.hot path{stroke:var(--o)}
+.alb{position:absolute;font-size:30px;font-weight:700;color:var(--sub);white-space:nowrap;transform:translate(-50%,0)}
+.alb>span{display:inline-block}
+.dim .ndt,.dim .nds,.dim .ndx,.ndt.dim,.nds.dim,.ndx.dim,.toy.dim .v,.toy.dim .w,.ktl.dim{color:var(--faint)}
+.arrow.dim path{stroke:var(--rule)}
+.alb.dim{color:var(--faint)}
+.toy.dim{border-color:var(--rule)}
+.cap{position:absolute;left:0;right:0;top:930px;text-align:center;font-size:60px;font-weight:800;white-space:nowrap}
+
+/* ---------- placeholders ---------- */
+.todo{font-size:56px;font-weight:700;color:var(--faint);border:4px dashed var(--faint);border-radius:32px;padding:40px 70px}
+.list{display:flex;flex-direction:column;gap:34px}
+.li{display:flex;align-items:center;gap:30px;font-size:64px;font-weight:700;white-space:nowrap}
+.li::before{content:"";flex:none;width:22px;height:22px;border-radius:50%;background:var(--o)}
+
+
+/* ---------- good / bad points ---------- */
+.pn{display:grid;grid-template-columns:auto auto;align-items:center;column-gap:30px;row-gap:28px;text-align:left}
+.pni{width:72px;height:72px;border-radius:50%;position:relative}
+.pni.ok{border:12px solid var(--a)}
+.pni.ng::before,.pni.ng::after{content:"";position:absolute;left:4px;right:4px;top:30px;height:12px;border-radius:6px;background:var(--warn);transform:rotate(45deg)}
+.pni.ng::after{transform:rotate(-45deg)}
+.pnt{font-size:64px;font-weight:800;line-height:1.2;white-space:nowrap}
+/* ---------- what it is: toy -> screen pairs ---------- */
+.pr{display:grid;grid-template-columns:500px 110px 500px;align-items:center;justify-items:center;row-gap:30px}
+.prh{font-size:40px;font-weight:800;color:var(--sub);white-space:nowrap;padding-bottom:6px}
+.prc{width:100%;text-align:center;font-size:58px;font-weight:800;line-height:1;padding:34px 0 38px;border-radius:28px;white-space:nowrap}
+.toyc{background:var(--y-bg);border:5px solid var(--wood-bd);color:var(--ink)}
+.scrc{background:var(--ink);border:5px solid var(--ink);color:#fff}
+.prr{font-size:64px;font-weight:800;color:var(--o)}
+/* ---------- cover ---------- */
+.team{display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:18px;max-width:1500px}
+.team .sep{width:30px}
+.ph{display:inline-block;font-size:40px;font-weight:700;line-height:1;color:var(--sub);border:3px dashed var(--faint);border-radius:14px;padding:14px 22px 16px;white-space:nowrap}
+.item.sub{color:var(--sub)}
+/* ---------- value ---------- */
+.vg{display:grid;grid-template-columns:auto auto;align-items:center;column-gap:44px;row-gap:36px;text-align:left}
+.vl{font-size:44px;font-weight:700;line-height:1;color:#fff;background:var(--ink);border-radius:999px;padding:16px 34px 18px;white-space:nowrap}
+.vt{font-size:62px;font-weight:800;line-height:1.3;white-space:nowrap}
+/* ---------- features ---------- */
+.fts{display:flex;flex-direction:column;gap:64px}
+.ft{display:flex;align-items:flex-start;gap:44px}
+.ft .n,.dmc .n{flex:none;width:100px;height:100px;border-radius:50%;background:var(--o);color:#fff;display:flex;align-items:center;justify-content:center;font-size:56px;font-weight:800}
+.ftt.sm{font-size:60px}
+.ftt{font-size:72px;font-weight:800;letter-spacing:-.01em;line-height:1.2;white-space:nowrap}
+.fts2{font-size:42px;font-weight:700;color:var(--sub);line-height:1.4;margin-top:14px;white-space:nowrap}
+/* ---------- demo ---------- */
+.dmc{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:36px;padding:60px 30px 0;text-align:center}
+.dmc .n.off{background:var(--faint)}
+.dmt{font-size:58px;font-weight:800;line-height:1.25}
+.dms{font-size:36px;font-weight:700;color:var(--sub);line-height:1.4}
+.hlbox{position:absolute;border:8px solid var(--o);border-radius:44px}
+.cap.o{color:var(--o)}
+/* ---------- completion tiles ---------- */
+.pcw{display:flex;align-items:center;gap:90px}
+.pcl{display:flex;flex-direction:column;gap:20px}
+.pcbig{font-size:250px;font-weight:800;line-height:1;letter-spacing:-.03em;white-space:nowrap}
+.pccap{font-size:40px;font-weight:700;color:var(--sub);line-height:1.4;white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(3,330px);gap:22px}
+.tile{height:150px;border-radius:26px;display:flex;align-items:center;justify-content:center;font-size:38px;font-weight:800;white-space:nowrap}
+.tile.done{background:var(--a);color:#fff}
+.tile.todo2{background:#fff;border:5px dashed var(--o);color:var(--o)}
+.pcleg{display:flex;align-items:center;gap:16px;font-size:34px;font-weight:700;color:var(--sub);align-self:flex-end}
+.pcleg .lg{width:40px;height:40px;border-radius:10px;margin-left:24px}
+.pcleg .lg.done{background:var(--a)} .pcleg .lg.todo2{border:4px dashed var(--o)}
+.tile.hot{background:var(--o);color:#fff}
+.tile.big{width:440px;height:200px;font-size:51px;border-radius:36px;flex:none}
+.dimt{opacity:.28}
+.f.tight{gap:44px}
+.f.tight .isg{row-gap:30px}
+/* ---------- completion bars ---------- */
+.bars{display:grid;grid-template-columns:auto 640px auto;align-items:center;column-gap:56px;row-gap:90px}
+.blt{font-size:64px;font-weight:800;line-height:1.2;white-space:nowrap}
+.bls{font-size:34px;font-weight:700;color:var(--sub);margin-top:12px;white-space:nowrap}
+.bt{height:64px;border-radius:32px;background:var(--chip);overflow:hidden}
+.bf{height:100%;border-radius:32px}
+.bf.a{background:var(--a)} .bf.o{background:var(--o)}
+.bv{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.bvn{font-size:110px;font-weight:800;line-height:1;letter-spacing:-.02em;white-space:nowrap}
+.bvn small{font-size:56px;margin-left:4px}
+.bv.a .bvn,.bv.a .bvw{color:var(--a)} .bv.o .bvn,.bv.o .bvw{color:var(--o)}
+.bvw{font-size:38px;font-weight:800;white-space:nowrap}
+/* ---------- completion ---------- */
+.huge{font-size:340px;font-weight:800;line-height:1;letter-spacing:-.02em;white-space:nowrap}
+.pcrow{display:flex;align-items:baseline;gap:40px}
+.pcn{font-size:150px;font-weight:800;line-height:1;letter-spacing:-.02em;white-space:nowrap}
+.g8{display:grid;grid-template-columns:auto auto;column-gap:110px;row-gap:24px}
+.g8 .it{display:flex;align-items:center;gap:24px;font-size:50px;font-weight:700;white-space:nowrap}
+.g8 .ic{width:64px;height:64px}
+.g8 small{font-size:32px;font-weight:700;color:var(--sub)}
+.ic.tri{stroke:var(--y)} .ic path{stroke-linejoin:round}
+.body.small{font-size:38px}
+/* ---------- issues ---------- */
+.isg{display:grid;grid-template-columns:830px 110px 520px;align-items:center;column-gap:30px;row-gap:40px}
+.ish{font-size:40px;font-weight:800;color:var(--sub);white-space:nowrap}
+.ish.a{color:var(--a)}
+.ist{font-size:54px;font-weight:800;line-height:1.2;white-space:nowrap}
+.iss{font-size:36px;font-weight:700;color:var(--sub);margin-top:10px;white-space:nowrap}
+.isf{font-size:48px;font-weight:800;color:var(--a);line-height:1.3;white-space:nowrap}
+.isg .ar{text-align:center}
+/* ---------- plan / team ---------- */
+.plan{display:flex;gap:60px}
+.pv{width:720px;flex:none;border:3px solid var(--box-bd);border-radius:36px;padding:50px 56px 56px;display:flex;flex-direction:column;gap:22px}
+.pvh{display:flex;align-items:baseline;gap:26px}
+.pvv{font-size:84px;font-weight:800;color:var(--o);line-height:1}
+.pvd{font-size:44px;font-weight:700;color:var(--sub)}
+.pvg{font-size:44px;font-weight:800;margin:6px 0 10px;white-space:nowrap}
+.pvx{font-size:40px;font-weight:700;color:var(--ink);white-space:nowrap;display:flex;align-items:center;gap:20px}
+.pvx::before{content:"";width:16px;height:16px;border-radius:50%;background:var(--o);flex:none}
+.tm{display:grid;grid-template-columns:repeat(3,460px);gap:40px}
+.tmc{border:3px solid var(--box-bd);border-radius:30px;padding:40px 36px;display:flex;flex-direction:column;gap:24px;align-items:flex-start}
+.tmr{font-size:44px;font-weight:800;white-space:nowrap}
+/* ---------- summary ---------- */
+.f.sum{gap:70px}
+.sb{display:flex;flex-direction:column;gap:26px}
+.smh{font-size:44px;font-weight:800;color:var(--sub)}
+.smh.o{color:var(--o)}
+.li.s{font-size:54px}
+.li.q::before{background:var(--ink)}
+
+/* ---------- flow version ---------- */
+.ttl.t2{gap:14px}
+.flc{position:absolute;display:flex;align-items:center;justify-content:center;gap:14px;background:#fff;border:4px solid var(--box-bd);border-radius:28px;font-size:52px;font-weight:800;white-space:nowrap}
+.flc.on{background:var(--o);border-color:var(--o);color:#fff}
+.fln{width:50px;height:50px;border-radius:50%;background:var(--chip);color:var(--sub);font-size:30px;display:flex;align-items:center;justify-content:center}
+.flc.on .fln{background:#fff;color:var(--o)}
+.flar{position:absolute;display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:800;color:var(--faint)}
+.flw{position:absolute;text-align:center;font-size:28px;font-weight:800;color:var(--o)}
+.flp{position:absolute;border-radius:36px}
+.toyp{background:var(--y-bg);border:5px solid var(--wood-bd)}
+.scrp{background:var(--ink);border:5px solid var(--ink)}
+.flt{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;text-align:center}
+.flh{font-size:36px;font-weight:800;color:var(--sub)}
+.flx{font-size:58px;font-weight:800;line-height:1.3;white-space:nowrap}
+.flt.dark .flh{color:#9aa0a8} .flt.dark .flx{color:#fff}
+.flcap{position:absolute;left:0;right:0;top:640px;display:flex;flex-direction:column;align-items:center;gap:24px;text-align:center}
+.toyz{background:var(--y-bg);border:5px solid var(--wood-bd)}
+.flzl{position:absolute;font-size:34px;font-weight:800;color:#a07800;white-space:nowrap}
+.flfree{position:absolute;left:0;right:0;top:600px;display:flex;justify-content:center;gap:28px}
+.flfree .chip{font-size:52px}
+.flcap.low{top:770px;gap:14px}
+.flbig{position:absolute;display:flex;align-items:center;justify-content:center;font-size:80px;font-weight:800;color:var(--o)}
+
+/* ---------- palette: black and grey, plus one red for what matters ----------
+   green stays for good / done / fixes; yellow (toy) is folded into grey */
+:root{--y:#9aa0a8;--y-bg:#ffffff;--wood:#f4f5f7;--wood-bd:#c9cdd4}
+.prr,.flbig,.flar{color:var(--faint)}
+.li::before,.pvx::before,.li.q::before{background:var(--ink)}
+.pvv{color:var(--ink)}
+.flzl{color:var(--sub)}
+.toyz{background:#fff3c4;border-color:#f5c518}
+.toyz~.flzl{color:#a07800}
+.ic.ngs{stroke:var(--faint)}
+.flow.sm{gap:20px}
+.chip.sm{font-size:44px;color:var(--sub)}
+.chip.good.sm{color:var(--a)}
+.fchip{position:absolute;display:flex;align-items:center;justify-content:center;background:var(--chip);border-radius:26px;font-size:62px;font-weight:800;white-space:nowrap}
+.frl{position:absolute;display:flex;align-items:center;justify-content:flex-end;font-size:40px;font-weight:800;color:var(--sub);white-space:nowrap}
+
+.ghost{visibility:hidden}
+/* phones: tap / swipe to navigate; in portrait the slide is centred above a nav bar */
+html,body{touch-action:pan-y pinch-zoom;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+@media (pointer:coarse){#stage{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+#nav{display:none}
+body.portrait #stage{top:calc((100% - 60px - env(safe-area-inset-bottom)) / 2)}
+body.portrait #nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:6;height:calc(60px + env(safe-area-inset-bottom));
+  padding:0 max(8px,env(safe-area-inset-left)) env(safe-area-inset-bottom);align-items:center;gap:4px;background:var(--bg);border-top:1px solid var(--rule)}
+#nav button{font:inherit;font-weight:700;color:var(--ink);background:none;border:0;border-radius:12px;height:48px;min-width:56px;padding:0 12px;cursor:pointer}
+#nav button:active{background:var(--rule)}
+#nav button:disabled{color:var(--faint)}
+#nav svg{width:26px;height:26px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#nav .idx{flex:1;text-align:center;font-size:16px;color:var(--sub);font-variant-numeric:tabular-nums}
+#nav .nt{font-size:14px;color:var(--sub)}
+
+/* rehearsal aids: t = timer, n = script notes (both hidden until asked for) */
+#timer{position:fixed;right:14px;top:10px;z-index:7;font:700 22px/1 var(--mono);font-variant-numeric:tabular-nums;padding:8px 12px;border-radius:10px;background:rgba(22,24,29,.86);color:#fff}
+#timer.ok{background:var(--a)} #timer.over{background:var(--warn)}
+#timer small{font-size:13px;font-weight:400;opacity:.8;margin-left:8px}
+#notes{position:fixed;left:0;right:0;bottom:0;z-index:7;max-height:34%;overflow:auto;padding:14px max(5vw,16px) calc(14px + env(safe-area-inset-bottom));
+  background:rgba(22,24,29,.92);color:#fff;font-size:clamp(15px,2.1vw,26px);font-weight:400;line-height:1.6}
+#notes b{color:#ff8a8f;font-weight:700;margin-right:.8em;white-space:nowrap}
+body.portrait #notes{bottom:calc(60px + env(safe-area-inset-bottom))}
+</style>
+</head>
+<body>
+<div id="vp"><div id="stage"></div></div>
+<nav id="nav" aria-label="スライド操作">
+  <button id="nPrev" aria-label="前へ"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button class="nt" id="nNotes">台本</button>
+  <span class="idx" id="nIdx"></span>
+  <button class="nt" id="nTimer">時間</button>
+  <button id="nNext" aria-label="次へ"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+</nav>
+<div id="timer" hidden></div>
+<div id="notes" hidden></div>
+
+<script>
+'use strict';
+/* =========================================================================
+   Authoring helpers
+   A frame is static HTML. Elements that keep their data-k between two
+   consecutive frames morph (position, size, colour, opacity); everything else fades.
+   data-from="k" makes a new element start where old element k was.
+   data-plate marks a box whose width and height morph separately (no text inside).
+   Motion is only for connecting two frames: things that persist move, recolour or
+   resize; anything new or gone just crossfades, quickly, with no entrance effects.
+   Frame options:
+     mark  explicit markers  {on:[keys], k, tone, draw}
+           (glyphs with m-a / m-o get one merged marker per run automatically)
+     call  overlay callouts  {on:[keys], text, tone, below}
+     pre   index of a frame to take preKeys' start positions from
+     n     script notes for rehearsal (shown with the n key)
+   Engine adapted from cp-20/regex-calc slides (MIT License, (c) 2026 cp-20).
+   ========================================================================= */
+const E = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const K = (key, html, cls = '', tag = 'div', attrs = '') => `<${tag} class="${cls}" data-k="${key}"${attrs}>${html}</${tag}>`;
+const HD = (k, text) => K('hd:' + k, text, 'hd');
+const range = (p, a, b) => Array.from({ length: b - a }, (_, i) => p + (a + i));
+const rect = (x, y, w, h) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+const at = (x, y) => `left:${x}px;top:${y}px`;
+const keysOf = html => [...html.matchAll(/data-k="([^"]+)"/g)].map(m => m[1]);
+const F = [];
+const frame = o => { F.push(o); return F.length - 1; };
+/* one span per character, so text can move, copy and recolour glyph by glyph.
+   seg = [keyPrefix, text, {cls, from:[keys], hl:'a'|'o'}] */
+function line(segs) {
+  let out = '';
+  for (const [key, text, o = {}] of segs) [...text].forEach((ch, j) => {
+    const hl = o.hl ? ` m-${o.hl}${o.w ? ' mw' : ''}` : '';
+    const from = o.from ? ` data-from="${o.from[j % o.from.length]}"` : '';
+    out += `<span class="g ${o.cls || ''}${hl}" data-k="${key}${j}"${from}>${E(ch)}</span>`;
+  });
+  return out;
+}
+
+/* =========================================================================
+   1. 表紙：アプリ名・一言・チーム名・メンバー
+   （チーム名・氏名はまだもらっていないので、点線の空欄にしておく）
+   ========================================================================= */
+const NAME = (cls = 'display') => `<div class="row">${K('name', 'ブリブリクッキング', cls, 'span')}</div>`;
+const PH = (k, t) => K(k, t, 'ph', 'span');
+frame({
+  html: `<div class="f c">${K('cv:mid', '中間発表', 'tag')}
+    <div class="ttl">${NAME()}${K('cv:one', 'おもちゃで料理すると、画面では本物の料理になる', 'item sub')}</div>
+    <div class="team">${PH('cv:team', 'チーム名')}<span class="sep"></span>${range('', 1, 7).map(i => PH('cv:m' + i, '氏名' + i)).join('')}</div></div>`,
+  n: 'ブリブリクッキングです。おもちゃで料理すると、画面の中では本物の料理になるおままごとです。チーム〇〇、メンバーは〇〇です。',
+});
+
+/* =========================================================================
+   2. 届けたい価値：誰に・どんな価値・根拠（根拠＝今のおままごとの困りごと）
+   ========================================================================= */
+const VHD = () => HD('val', '課題');
+const VROW = (k, label, text, cls = '') => `${K('v:l' + k, label, 'vl')}${K('v:t' + k, text, 'vt ' + cls)}`;
+const ARR = k => K(k, '→', 'ar', 'span');
+/* both sides use the same build: 1) what you do  2) good point (green ○) and bad point (red ×) */
+/* takes up the same space as html but is invisible and has no keys, so a later frame's copy fades in without moving anything */
+const GHOST = html => `<div class="ghost" aria-hidden="true">${html.replace(/ data-k="[^"]*"/g, '')}</div>`;
+const PN = (p, good, bad) => `<div class="pn">${K(p + ':ok', '', 'pni ok')}${K(p + ':okt', good, 'pnt a')}${K(p + ':ng', '', 'pni ng')}${K(p + ':ngt', bad, 'pnt warn')}</div>`;
+const digital = (done) => `<div class="f c roomy">${VHD()}
+  ${K('dg:h', '料理アプリ・電子のおままごと', 'lead')}
+  <div class="flow">${K('dg:v0', 'にんじん', 'chip')}
+    <span class="arlab">${K('dg:lb', '画面で切る・焼く', 'lb', 'span')}${ARR('dg:a')}</span>
+    ${K('dg:dish', '焼きにんじん', 'chip dish')}</div>
+  ${done ? PN('dg', '画面の中で、本物の料理に変わる', '画面ごしで、手で触れない') : GHOST(PN('dgx', '画面の中で、本物の料理に変わる', '画面ごしで、手で触れない'))}</div>`;
+frame({ html: digital(false), call: [{ on: ['dg:dish'], text: '毎回おなじ', tone: 'warn', below: true }],
+  n: '料理アプリや電子のおままごとは、決められた工程で、決められた料理を作ります。' });
+frame({ html: digital(true), n: '見た目が本物の料理に変わるのは良いところです。でも、画面ごしなので、手で触って遊ぶことはできません。' });
+
+const real = (done) => `<div class="f c roomy">${VHD()}
+  ${K('rl:h', 'リアルのおままごと', 'lead')}
+  <div class="flow">${K('rl:v0', 'にんじん', 'chip')}
+    <span class="arlab">${K('rl:lb', '手で切る・焼く', 'lb', 'span')}${ARR('rl:a')}</span>
+    ${K('rl:v1', 'にんじん', 'chip')}</div>
+  ${done ? PN('rl', '手で触って遊べて、創造性が育つ', '切っても焼いても、見た目が変わらない') : GHOST(PN('rlx', '手で触って遊べて、創造性が育つ', '切っても焼いても、見た目が変わらない'))}</div>`;
+frame({ html: real(false), call: [{ on: ['rl:v1'], text: 'そのまま', tone: 'warn', below: true }],
+  n: '一方、おもちゃのおままごとはどうでしょう。にんじんを切っても焼いても、にんじんはそのままです。' });
+frame({ html: real(true), n: 'そのかわり、手で触って自由に遊べて、小さい子どもならではの創造性も育ちます。でも、見た目は変わりません。' });
+
+const OK = (k, cls = 'ok', extra = '') => `<svg class="ic ${cls}" data-k="${k}" viewBox="0 0 100 100"${extra}><circle cx="50" cy="50" r="36"/></svg>`;
+const NG = (k, cls = 'ng') => `<svg class="ic ${cls}" data-k="${k}" viewBox="0 0 100 100"><path d="M22 22L78 78M78 22L22 78"/></svg>`;
+const TRI = (k, cls = 'tri') => `<svg class="ic ${cls}" data-k="${k}" viewBox="0 0 100 100"><path d="M50 20L84 78H16Z"/></svg>`;
+const ROWS = ['見た目が変わる', '手で触って遊べる'];
+const DIG = [1, 0], REAL = [0, 1];
+const cmp = (both) => {
+  // the product's column is wider: its name is longer than デジタル／リアル
+  let h = `<div class="cmp" style="grid-template-columns:auto 270px 270px 560px"><div></div>${K('cm:d', 'デジタル', 'ch')}${K('cm:r', 'リアル', 'ch')}${both ? K('cm:n', 'ブリブリクッキング', 'ch o') : '<div></div>'}`;
+  ROWS.forEach((r, i) => {
+    const dim = both ? 'dim' : null;
+    h += `<div class="line" data-k="cm:l${i}"></div>${K('cm:rh' + i, r, 'rh')}`;
+    h += `<div class="cell">${DIG[i] ? OK('cm:d' + i, dim || 'ok') : NG('cm:d' + i, dim || 'ngs')}</div>`;
+    h += `<div class="cell">${REAL[i] ? OK('cm:r' + i, dim || 'ok') : NG('cm:r' + i, dim || 'ngs')}</div>`;
+    h += both ? `<div class="cell">${OK('cm:n' + i, 'ok', ` data-from="cm:${DIG[i] ? 'd' : 'r'}${i}"`)}</div>` : '<div class="cell"></div>';
+  });
+  return h + '</div>';
+};
+frame({ html: `<div class="f c">${VHD()}${cmp(false)}</div>`, n: 'まとめると、デジタルは見た目が変わるけど自由がない。リアルは自由だけど見た目が変わらない。' });
+frame({ html: `<div class="f c">${VHD()}${cmp(true)}</div>`, colbg: true, n: 'ブリブリクッキングは、この両方の良さをとります。' });
+frame({ html: `<div class="f c">${VHD()}${K('sx:1', 'それぞれの良さをとった', 'lead')}${K('sx:2', '最先端のおままごと', 'display o')}</div>`,
+  n: 'それぞれの良さをとった、最先端のおままごとです。' });
+frame({
+  html: `<div class="f c">${VHD()}${K('sx:1', 'それぞれの良さをとった', 'body')}${K('sx:2', '最先端のおままごと', 'title o')}
+    <div class="vg">${VROW('w', '誰に', '子どもたちに')}${VROW('t', 'いつ', 'おままごとやスマホアプリで遊ぶ時間に')}${VROW('v', '価値', '自由に作れて、本物の料理になる新しい遊び', 'o')}</div></div>`,
+  n: '届けたいのは子どもたちです。今おままごとやスマホアプリで遊んでいる時間に、自由に作れて、しかも本物の料理になる、新しい遊びを届けます。',
+});
+
+/* これがブリブリクッキング：名前が表紙の位置から入り、上に縮んで、手元と画面の対応を1行ずつ */
+frame({ html: `<div class="f c">${VHD()}${K('sx:2', '最先端のおままごと', 'lead o')}${K('sx:3', 'それが', 'body')}<div class="ttl">${NAME()}</div></div>`,
+  pre: 0, preKeys: ['name'], n: '届けたいのは子どもたちです。今おままごとやスマホアプリで遊んでいる時間に、自由に作れて、しかも本物の料理になる、新しい遊びを届けます。それが、ブリブリクッキングです。' });
+const PAIRS = [['包丁で切る', '野菜が切れる'], ['塩を振る', '塩がかかる'], ['つまみを回す', '火がつく']];
+const pairs = n => `<div class="f c">${VHD()}${NAME('lead')}<div class="pr">
+  ${K('pr:h0', 'おもちゃのキッチンで', 'prh')}<div></div>${K('pr:h1', '画面の中では', 'prh')}
+  ${PAIRS.slice(0, n).map(([a, b], i) => `${K('pr:a' + i, a, 'prc toyc')}${K('pr:r' + i, '→', 'prr')}${K('pr:b' + i, b, 'prc scrc')}`).join('')}</div></div>`;
+const PR_N = [
+  '何をするかというと、おもちゃの包丁で野菜を切ると、画面の中の野菜も切れます。',
+  '塩を振ると、画面の料理に塩がかかります。',
+  'つまみを回すと、火がつきます。おもちゃで遊ぶと、画面の中では本物の料理になる。これがブリブリクッキングです。',
+];
+for (let n = 1; n <= PAIRS.length; n++) frame({ html: pairs(n), n: PR_N[n - 1] });
+
+/* =========================================================================
+   3. アプリの特長（3つ）＋しくみの図
+   ========================================================================= */
+const FEATS = [
+  ['おもちゃが、そのままコントローラー', 'マーカーもボタンもなし。カメラとセンサーが手の動きを読む'],
+  ['画面の中では、本物の料理になる', '切れば細かく、振れば塩、つまみで火。決まった手順はない'],
+  ['作った料理が、AIで本物の写真に', '来場者ごとに違う一皿。くまのお客さんが食べてくれる'],
+];
+const feats = n => `<div class="f">${HD('ft', 'アプリの特長')}<div class="fts">${FEATS.slice(0, n).map(([t, s], i) =>
+  `<div class="ft" data-k="ft:${i}"><span class="n">${i + 1}</span><div><div class="ftt">${t}</div><div class="fts2">${s}</div></div></div>`).join('')}</div></div>`;
+const FT_N = [
+  '特長は3つです。1つ目、おもちゃがそのままコントローラーになります。マーカーやボタンを付けず、カメラとセンサーで手の動きを読みます。',
+  '2つ目、画面の中では本物の料理になります。切れば細かくなり、振れば塩がかかり、つまみで火がつきます。決まった手順はありません。',
+  '3つ目、作った料理はAIで本物の写真になり、くまのお客さんが食べてくれます。来場者ごとに違う一皿になります。',
+];
+for (let n = 1; n <= FEATS.length; n++) frame({ html: feats(n), n: FT_N[n - 1] });
+
+/* system diagram, built one part at a time.
+   Two rows: top = センサー（振る・回す）, bottom = カメラ（切る・入れる）. */
+const R1 = 400, R2 = 700; // row centre lines (stage px)
+const node = (k, [x, y, w, h], parts, cls = '', lcls = '') =>
+  `<div class="nd ${cls}" data-k="${k}:bx" data-plate style="${rect(x, y, w, h)}"></div>` +
+  `<div class="ndl ${lcls}${cls.includes('dim') ? ' dim' : ''}" style="${rect(x, y, w, h)}">${parts.map(([pk, html, pc]) => K(`${k}:${pk}`, html, pc)).join('')}</div>`;
+const toy = (k, [x, y], v, w, dim) => `<div class="toy${dim ? ' dim' : ''}" data-k="${k}" style="${rect(x, y, 340, 130)}"><span class="v">${v}</span><span class="w">${w}</span></div>`;
+const harrow = (k, x1, x2, y, label, o = {}) => {
+  const w = x2 - x1;
+  return `<svg class="arrow ${o.cls || ''}" data-k="${k}" style="${rect(x1, y - 20, w, 40)}" viewBox="0 0 ${w} 40"><path d="M4 20H${w - 6}M${w - 22} 6L${w - 6} 20L${w - 22} 34"/></svg>` +
+    (label ? `<div class="alb ${o.cls || ''}" style="left:${(x1 + x2) / 2}px;top:${y - 68}px">${K(k + ':l', label, '', 'span')}</div>` : '');
+};
+const varrow = (k, x, y1, y2, label, o = {}) => {
+  const h = y1 - y2;
+  return `<svg class="arrow ${o.cls || ''}" data-k="${k}" style="${rect(x - 20, y2, 40, h)}" viewBox="0 0 40 ${h}"><path d="M20 ${h - 4}V6M6 22L20 6L34 22"/></svg>`;
+};
+/* step: 0 kitchen only (centred) / 1 +sensor+server / 2 +camera / 3 +Unity / 4 +dish photo / 5 server emphasis */
+function sys(step) {
+  const fin = step >= 5;
+  const dim = fin ? ' dim' : '';
+  let h = `<div class="f abs">${HD('sys', '技術構成')}`;
+  const kb = step === 0 ? [610, 250, 700, 620] : [70, 200, 400, 680];
+  const kx = kb[0] + (kb[2] - 340) / 2;
+  const ty = step === 0 ? [kb[1] + 160, kb[1] + 380] : [R1 - 65, R2 - 65];
+  h += `<div class="nd wood${fin ? ' dim' : ''}" data-k="kit:bx" data-plate style="${rect(...kb)}"></div>`;
+  h += `<div class="ndl top" style="${rect(...kb)}">${K('kit:t', 'おもちゃのキッチン', 'ktl' + dim)}</div>`;
+  h += toy('kit:a', [kx, ty[0]], '振る・回す', '塩・こしょう・つまみ', fin);
+  h += toy('kit:b', [kx, ty[1]], '切る・入れる', '包丁・野菜・フライパン', fin);
+  if (step >= 1) {
+    h += harrow('ar:ks', 470, 540, R1, '', { cls: dim });
+    h += node('sen', [540, R1 - 95, 340, 190], [['t', 'センサー', 'ndt'], ['s', 'M5StickS3・C++', 'nds']], dim);
+    h += harrow('ar:ss', 880, 1040, R1, 'BLE', { cls: dim });
+    h += node('srv', [1040, R1 - 95, 260, R2 - R1 + 190], [['t', 'サーバー', 'ndt'], ['s', 'Go', 'nds'], ['x', '量・火・採点', 'ndx']], fin ? 'hot' : '');
+  }
+  if (step >= 2) {
+    h += harrow('ar:kc', 470, 540, R2, '', { cls: dim });
+    h += node('cam', [540, R2 - 95, 340, 190], [['t', 'カメラ', 'ndt'], ['s', 'Python・YOLO', 'nds'], ['x', 'MediaPipe（手）', 'nds']], dim);
+    h += harrow('ar:cs', 880, 1040, R2, 'WebSocket', { cls: dim });
+  }
+  if (step >= 3) {
+    h += harrow('ar:su', 1300, 1470, R1, 'WebSocket', { cls: fin ? 'hot' : '' });
+    h += node('uni', [1470, R1 - 125, 390, 250], [['t', '画面', 'ndt'], ['s', 'Unity', 'nds'], ['x', '横：キッチン', 'nds'], ['y', '縦：お客さん', 'nds']]);
+  }
+  if (step >= 4) {
+    h += harrow('ar:sd', 1300, 1470, R2, '皿の写真', { cls: dim });
+    h += node('dsh', [1470, R2 - 95, 390, 190], [['t', '料理の写真', 'ndt'], ['s', 'OpenAI GPT Image', 'nds']], dim);
+    h += varrow('ar:du', 1665, R2 - 95, R1 + 125, '', { cls: dim });
+  }
+  if (fin) h += K('sys:cap', '判断はすべてサーバー、画面は演出だけ', 'cap');
+  return h + '</div>';
+}
+const SYS_CALL = [
+  null,
+  [{ on: ['sen:bx'], text: 'ルーターなしで直接つながる', below: true, tone: 'o' }],
+  [{ on: ['cam:bx'], text: 'マーカーなしで認識', below: true, tone: 'o' }],
+  null,
+  [{ on: ['dsh:bx'], text: '来場者ごとに違う写真', below: true, tone: 'o' }],
+  null,
+];
+const SYS_N = [
+  '（質問が来たらbキーでここへ）しくみを説明します。遊ぶのは、このおもちゃのキッチンです。手元の動きは、振る・回すと、切る・入れるの2種類です。',
+  '塩・こしょうとコンロのつまみには、M5StickS3のセンサーが入っていて、ルーターなしでBLEでサーバーに直接つながります。',
+  '包丁と野菜はカメラで見ます。マーカーは付けず、YOLOで学習したモデルで見つけ、手の動きはMediaPipeで読みます。',
+  'Goのサーバーが、量、火加減、採点を判断して、結果をUnityの画面に送ります。横の画面がキッチン、縦の画面がお客さんです。',
+  '最後に、お皿の写真をもとに、AIで本物の料理の写真を作ります。来場者ごとに、違う写真になります。',
+  '判断はすべてサーバーが行い、画面は演出だけを担当します。',
+];
+
+/* =========================================================================
+   4. デモ（3ステップ）。赤い枠が、今やっている段に移る
+   ========================================================================= */
+const DEMO = [
+  ['野菜を切る', '画面の野菜も、<br>包丁の向きに切れる'],
+  ['フライパンに<br>入れる', '画面のフライパンに入る'],
+  ['塩を振って、<br>つまみを回す', '塩がかかって、火がつく'],
+];
+const DW = 500, DG = 60, DX = (1920 - DW * 3 - DG * 2) / 2, DY = 290, DH = 460;
+const demo = (n) => {
+  let h = `<div class="f abs">${HD('dm', 'デモ')}`;
+  DEMO.forEach(([t, s], i) => {
+    const x = DX + i * (DW + DG);
+    h += `<div class="nd" data-k="dm:c${i}" data-plate style="${rect(x, DY, DW, DH)}"></div>`;
+    h += `<div class="dmc" style="${rect(x, DY, DW, DH)}"><span class="n${n && n - 1 !== i ? ' off' : ''}" data-k="dm:n${i}">${i + 1}</span>${K('dm:t' + i, t, 'dmt')}${K('dm:s' + i, s, 'dms')}</div>`;
+  });
+  if (n) { const x = DX + (n - 1) * (DW + DG); h += `<div class="hlbox" data-k="dm:hl" data-plate style="${rect(x - 16, DY - 16, DW + 32, DH + 32)}"></div>`; }
+  h += K('dm:cap', n ? 'いま：' + DEMO[n - 1][0].replace('<br>', '') : 'その場で動かします', 'cap' + (n ? ' o' : ''));
+  return h + '</div>';
+};
+const DM_N = [
+  'では、実際に動かします。やることは3つです。',
+  '1つ目、おもちゃの包丁で野菜を切ります。画面の野菜も、包丁を当てた向きに切れます。',
+  '2つ目、切った野菜をフライパンに入れます。',
+  '3つ目、塩を振って、つまみを回します。塩がかかって、火がつきます。（採点と料理の写真は、まだつないでいないので見せない）',
+];
+for (let n = 0; n <= 3; n++) frame({ html: demo(n), n: DM_N[n] });
+
+/* =========================================================================
+   5. 現在の完成度：土台はほぼ完成、画像認識の細かい所と土台への接続はこれから
+   （%はまだもらっていない。仮の値なので、チームの見積もりに差し替える）
+   ========================================================================= */
+const PHD = () => HD('pc', '現在の完成度<span class="draft">仮</span>');
+/* 予定の機能を1つ1マスで並べる。できた＝緑で塗る、これから＝赤の点線 */
+const TILES = [
+  ['センサー', 1], ['サーバー', 1], ['キッチンの画面', 1],
+  ['お客さんの画面', 1], ['切る演出', 1], ['火の演出', 1],
+  ['野菜の追加', 0], ['料理の演出', 0], ['細かい画像認識', 0],
+];
+const DONE_N = TILES.filter(t => t[1]).length;
+const HOT = TILES.length - 1; // index of the image-recognition tile
+const tiles = (hl) => `<div class="f">${PHD()}<div class="pcw">
+    <div class="pcl${hl ? ' dimt' : ''}">${K('pc:num', `<span class="a">${DONE_N}</span><span class="sub">/${TILES.length}</span>`, 'pcbig')}${K('pc:cap', '予定の機能のうち、<br>できたもの', 'pccap')}</div>
+    <div class="tiles">${TILES.map(([t, d], i) => K('pc:x' + i, t, 'tile ' + (hl && i === HOT ? 'hot' : (d ? 'done' : 'todo2') + (hl ? ' dimt' : '')))).join('')}</div></div>
+    <div class="pcleg${hl ? ' dimt' : ''}"><span class="lg done"></span>できた<span class="lg todo2"></span>これから</div></div>`;
+frame({ html: tiles(false),
+  n: '今の完成度です。予定の機能9つのうち、6つができています。センサー、サーバー、画面、切る演出、火の演出といった土台はできています。残りは、野菜の追加、料理の演出、細かい画像認識です。' });
+frame({ html: tiles(true), call: [{ on: ['pc:x' + HOT], text: 'いちばんの課題', tone: 'warn', below: true }],
+  n: 'この中でいちばん大きな課題が、細かい画像認識です。包丁や野菜の動きをカメラで読み取る所で、この作品の要と言える部分です。' });
+
+/* =========================================================================
+   6. 現在の課題と対策：カメラが複数台あると、画面の位置に合わせられていない
+   1) 課題：カメラごとに見え方が違い、画面とずれる
+   2) 対策：まず全部を「台の座標」にそろえてから画面へ（真ん中に1つ箱が入る）
+   3) 具体的にやること3つ
+   ========================================================================= */
+const IHD = () => HD('is', '現在の課題と対策<span class="draft">仮</span>');
+/* a straight arrow between any two points (stage px) */
+const larrow = (k, x1, y1, x2, y2, cls = '') => {
+  const x = Math.min(x1, x2) - 20, y = Math.min(y1, y2) - 20, w = Math.abs(x2 - x1) + 40, h = Math.abs(y2 - y1) + 40;
+  const ax = x1 - x, ay = y1 - y, bx = x2 - x, by = y2 - y, L = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / L, uy = (by - ay) / L;
+  const hx = bx - ux * 18, hy = by - uy * 18, px = -uy * 14, py = ux * 14;
+  return `<svg class="arrow ${cls}" data-k="${k}" style="${rect(x, y, w, h)}" viewBox="0 0 ${w} ${h}"><path d="M${ax} ${ay}L${bx - ux * 4} ${by - uy * 4}M${hx + px} ${hy + py}L${bx - ux * 4} ${by - uy * 4}L${hx - px} ${hy - py}"/></svg>`;
+};
+const CAMS = [['カメラ1', '扉'], ['カメラ2', 'コンロ'], ['カメラ3', 'まな板']];
+const CY = [300, 500, 700], CX = 190, CW = 380, CH = 150;
+const SCR = [1400, 380, 340, 270], MID = [820, 380, 380, 270];
+function camfix(step) {
+  let h = `<div class="f abs">${HD('is', '予備：カメラの合わせ方')}`;
+  CAMS.forEach(([t, s], i) => { h += node('cm' + i, [CX, CY[i] - CH / 2, CW, CH], [['t', t, 'ndt'], ['s', s, 'nds']]); });
+  h += node('scr', SCR, [['t', '画面', 'ndt'], ['s', 'キッチン', 'nds']]);
+  const sy = SCR[1] + SCR[3] / 2;
+  if (step === 0) {
+    CY.forEach((y, i) => { h += larrow('ia:' + i, CX + CW, y, SCR[0], sy - 60 + i * 60, 'hot'); });
+    h += K('is:cap', 'カメラごとに見え方が違い、画面の位置とずれる', 'cap warn');
+  } else {
+    h += node('mid', MID, [['t', '台の座標', 'ndt'], ['s', 'ミリ単位で1つに', 'nds']], 'hot');
+    const my = MID[1] + MID[3] / 2;
+    CY.forEach((y, i) => { h += larrow('ib:' + i, CX + CW, y, MID[0], my - 70 + i * 70); });
+    h += larrow('ib:s', MID[0] + MID[2], my, SCR[0], sy, 'hot');
+    h += K('is:cap', '全部を「台の座標」にそろえてから、画面に出す', 'cap o');
+  }
+  return h + '</div>';
+}
+const FIXES = [
+  ['台の4隅に印を付けて、自動で合わせる', 'カメラごとに、印から「台の座標」への変換を求める'],
+  ['カメラごとに、見る場所を決める', 'コンロのカメラはフライパン、センターはまな板'],
+  ['2台に写った物は、自信の高い方を使う', '同じ物が2つに増えないようにする'],
+];
+/* 予備に回す（質疑でカメラの合わせ方を聞かれたとき。c キー） */
+const CAMFIX = [
+  { html: camfix(0), call: [{ on: ['scr:bx'], text: 'ずれる', tone: 'warn', below: true }],
+    n: 'カメラが3台あると、それぞれ見え方が違うので、画面の位置とずれます。' },
+  { html: camfix(1), n: 'まず、全部のカメラを「台の上の座標」、ミリ単位の1つの座標にそろえます。画面は、その座標だけを見て描きます。' },
+  { html: `<div class="f">${HD('is', '予備：カメラの合わせ方')}<div class="fts">${FIXES.map(([t, s], i) =>
+    `<div class="ft" data-k="fx:${i}"><span class="n">${i + 1}</span><div><div class="ftt sm">${t}</div><div class="fts2">${s}</div></div></div>`).join('')}</div></div>`,
+    n: '台の4隅に印を付けて、カメラごとの変換を自動で求めます。カメラごとに見る場所を決め、2台に写った物は、自信の高い方を使います。' },
+];
+
+/* 完成度の「細かい画像認識」のマスが、そのまま見出しになる */
+const ISSUES = [
+  ['カメラ複数台が、画面とずれる', 'カメラごとに見え方が違う', '全部を「台の座標」に<br>そろえてから画面へ'],
+  ['小さい物・隠れた物が苦手', '切った野菜、手で隠れた包丁', '角度を変えて撮り足し、<br>学び直す'],
+  ['会場の明かりで、認識がぶれる', '明るさや影で見え方が変わる', '明るさを固定し、<br>会場で学び直す'],
+];
+const issues = n => `<div class="f tight">${IHD()}
+  ${K('pc:x' + HOT, '細かい画像認識', 'tile hot big')}
+  <div class="isg">${K('is:h0', '課題', 'ish')}<div></div>${K('is:h1', '対策', 'ish a')}
+  ${ISSUES.slice(0, n).map(([t, s, f], i) => `<div class="isi" data-k="is:i${i}"><div class="ist">${t}</div><div class="iss">${s}</div></div>${ARR('is:a' + i)}${K('is:f' + i, f, 'isf')}`).join('')}</div></div>`;
+const IS_N = [
+  '画像認識の課題は3つあります。1つ目は、カメラを複数台使うと、カメラごとに見え方が違うので、画面の位置とずれてしまうことです。全部のカメラを台の座標にそろえてから、画面に出すことで解決します。',
+  '2つ目は、切った野菜のような小さい物や、手で隠れた包丁を見つけにくいことです。角度を変えて写真を撮り足し、学習し直します。',
+  '3つ目は、会場の明かりで認識がぶれることです。カメラの明るさを固定し、会場の明かりの中で学習し直します。',
+];
+for (let n = 1; n <= ISSUES.length; n++) frame({ html: issues(n), n: IS_N[n - 1] });
+
+/* =========================================================================
+   7. 今後の計画とチーム（要件定義書13.1をもとに。仮）
+   ========================================================================= */
+const PLAN = [
+  ['Ver1.0', '12月末', '通しで遊べる', ['カメラ複数台を画面に合わせる', '細かい画像認識を仕上げる', '野菜の追加・料理の演出']],
+  ['Ver1.5', '1月末', '出して採点・料理の写真まで', ['出して採点する', '料理の写真を画面に出す', '会場の明かりで学び直す']],
+];
+frame({
+  html: `<div class="f">${HD('pl', '今後の計画とチーム<span class="draft">仮</span>')}<div class="plan">${PLAN.map(([v, d, g, xs], i) =>
+    `<div class="pv" data-k="pl:v${i}"><div class="pvh"><span class="pvv">${v}</span><span class="pvd">${d}</span></div><div class="pvg">${g}</div>${xs.map(x => `<div class="pvx">${x}</div>`).join('')}</div>`).join('')}</div></div>`,
+  n: 'Ver1.0は12月末で、通しで遊べるようにします。カメラ複数台を画面に合わせ、細かい画像認識を仕上げ、野菜の追加と料理の演出を作ります。Ver1.5は1月末で、出して採点する所と、料理の写真を画面に出す所を作り、会場の明かりで学び直します。',
+});
+const TEAM = ['センサー・サーバー', 'カメラ・学習', '画面（Unity）', '料理の写真', 'キッチン台', '3Dモデル'];
+frame({
+  html: `<div class="f">${HD('pl', '今後の計画とチーム<span class="draft">仮</span>')}<div class="tm">${TEAM.map((r, i) =>
+    `<div class="tmc"><span class="tmr">${r}</span>${PH('tm:' + i, '氏名')}</div>`).join('')}</div></div>`,
+  n: 'チームは6人で、この分担で進めています。',
+});
+
+/* =========================================================================
+   流れ版：何ができて、どういう流れで遊ぶのかを中心に組み直した並び
+   （上の定義はそのまま使い、コマの並びだけをここで作り直す）
+   ========================================================================= */
+F.length = 0;
+
+/* 1. 表紙 */
+frame({
+  html: `<div class="f c">${K('cv:mid', '中間発表', 'tag')}
+    <div class="ttl">${NAME()}${K('cv:one', 'おもちゃで料理すると、画面では本物の料理になる', 'item sub')}</div>
+    <div class="team">${PH('cv:team', 'チーム名')}<span class="sep"></span>${range('', 1, 7).map(i => PH('cv:m' + i, '氏名' + i)).join('')}</div></div>`,
+  n: '（チーム名）です。ブリブリクッキングを紹介します。おもちゃのキッチンで料理をすると、画面の中では本物の料理ができあがる、子どものための新しい遊びです。',
+});
+
+/* 2. 課題：デジタルとリアルを同じ形（何をするか → ○と×）で見せ、○×表にまとめる */
+frame({ html: digital(false), call: [{ on: ['dg:v0'], text: '触れない', tone: 'warn', below: true }],
+  n: 'まず、今の遊びの課題です。料理アプリや電子のおままごとでは、画面の中でにんじんを切ったり焼いたりすると、見た目が本物の料理に変わっていきます。ただ、画面の中なので、触ることはできません。' });
+frame({ html: digital(true), n: '見た目が本物の料理に変わるのは良いところです。でも、画面ごしなので、手で触って遊ぶことはできません。' });
+frame({ html: real(false), call: [{ on: ['rl:v1'], text: 'そのまま', tone: 'warn', below: true }],
+  n: '一方、おもちゃのおままごとはどうでしょう。にんじんを切っても焼いても、にんじんはそのままです。' });
+frame({ html: real(true), n: 'そのかわり、手で触って自由に遊べて、小さい子どもならではの創造性も育ちます。でも、見た目は変わりません。' });
+frame({ html: `<div class="f c">${VHD()}${cmp(false)}</div>`, n: 'デジタルは見た目が変わるけど、触れない。リアルは触れるけど、見た目が変わらない。' });
+frame({ html: `<div class="f c">${VHD()}${cmp(true)}</div>`, colbg: true, n: 'この両方の良さを、ひとつにできたら。' });
+frame({ html: `<div class="f c">${VHD()}${K('sx:1', 'それぞれの良さをとった', 'lead')}${K('sx:2', '最先端のおままごと', 'display o')}</div>`,
+  n: 'それぞれの良さをとった、最先端のおままごとを作りました。' });
+const NHD = () => '';
+frame({ html: `<div class="f c">${NHD()}${K('sx:2', '最先端のおままごと', 'lead o')}${K('sx:3', 'それが', 'body')}<div class="ttl">${NAME()}</div></div>`,
+  pre: 0, preKeys: ['name'], n: 'それが、ブリブリクッキングです。子どもたちが、実際に触って、リアルに料理を体験しながら遊べる。そんな遊びを届けます。' });
+
+/* 2. ひとことで：表紙の名前と一言が上に縮み、手元と画面の対応が1行ずつ増える */
+const ONE = n => `<div class="f c tight">${HD('one', 'ひとことで')}<div class="ttl t2">${NAME('lead')}${K('cv:one', 'おもちゃで料理すると、画面では本物の料理になる', 'body')}</div>
+  <div class="pr">${K('pr:h0', 'おもちゃのキッチンで', 'prh')}<div></div>${K('pr:h1', '画面の中では', 'prh')}
+  ${PAIRS.slice(0, n).map(([a, b], i) => `${K('pr:a' + i, a, 'prc toyc')}${K('pr:r' + i, '→', 'prr')}${K('pr:b' + i, b, 'prc scrc')}`).join('')}</div></div>`;
+const ONE_N = [
+  'ひとことで言うと、おもちゃの包丁で野菜を切ると、画面の中の野菜も切れます。',
+  '塩を振ると、画面の料理に塩がかかります。',
+  'つまみを回すと、火がつきます。手元はおもちゃのまま、画面の中では本物の料理になります。',
+];
+
+/* 3. 遊びかた：キッチンの中は順番も量も自由（番号も矢印もない）。終わりは「出す → 食べる」だけ。
+   赤い枠が自由な4つの間を動き、下の「手元／画面」が入れ替わる。最後に、自由さが楽しさになることを言う */
+const ACTS = ['切る', '入れる', '振る', '焼く'];
+const FREE = ['切らなくてもいい', 'たくさん振ってもいい', '順番も自由'];
+/* 黄色の枠（キッチンの中）は順番も量も自由。終わりは枠の外の「出す › 食べる」だけ */
+const FLOW = [
+  ['切る', 190, 285], ['入れる', 445, 335], ['振る', 700, 275], ['焼く', 955, 330],
+  ['出す', 1330, 300], ['食べる', 1610, 300],
+];
+const FW = 220, FH = 120, ZONE = [150, 190, 1060, 330];
+function flow(n) {
+  let h = `<div class="f abs">${HD('fl', '遊びかた')}`;
+  h += `<div class="flp toyz" data-k="fl:zone" data-plate style="${rect(...ZONE)}"></div>`;
+  h += K('fl:zl', 'キッチンの中は自由', 'flzl', 'div', ` style="${at(ZONE[0] + 36, ZONE[1] + 22)}"`);
+  h += K('fl:go', '→', 'flbig', 'div', ` style="${rect(ZONE[0] + ZONE[2], ZONE[1], 100, ZONE[3])}"`);
+  h += K('fl:fin', 'おわり', 'flzl', 'div', ` style="${rect(1330, ZONE[1] + 22, 500, 40)};text-align:center"`);
+  FLOW.forEach(([t, x, y], i) => { h += `<div class="flc" data-k="fl:c${i}" style="${rect(x, y, FW, FH)}">${t}</div>`; });
+  h += K('fl:ar2', '›', 'flar', 'div', ` style="${rect(1550, 300, 60, FH)}"`);
+  if (n === 'free') {
+    h += `<div class="flfree">${FREE.map((t, i) => K('fl:f' + i, t, 'chip good')).join('')}</div>`;
+    h += `<div class="flcap low">${K('fl:fun', '毎回ちがう料理になる', 'title o')}</div>`;
+  } else {
+    h += `<div class="flcap">${K('fl:cap1', '順番も、量も、自由', 'title')}</div>`;
+  }
+  return h + '</div>';
+}
+const FLOW_N = [
+  '遊びかたはシンプルです。おもちゃのキッチンで、切る、入れる、振る、焼く。キッチンの中では、順番も量も自由です。できたらお皿に盛って、くまのお客さんに出す。くまが食べたら、おしまいです。1回は2〜3分です。（ここで実演）',
+  'たとえば、おもちゃの包丁で野菜を切ると、画面の野菜も、包丁を当てた向きに切れます。（ここで実演）',
+  '野菜をフライパンに入れると、画面のフライパンにも入ります。',
+  '塩・こしょうを振ると、振った分だけ画面の料理にかかります。',
+  'コンロのつまみを回すと、火がついて焼けていきます。',
+  'できたらお皿に盛って、カウンターに出します。くまのお客さんに料理が届きます。ここは開発中です。',
+  'くまが食べて、採点してくれます。作った料理は、AIで本物の写真になります。ここも開発中です。',
+];
+frame({ html: flow(0), n: FLOW_N[0] });
+frame({ html: flow('free'),
+  n: '切らなくてもいいし、塩をたくさん振ってもいい。順番も自由です。だから、毎回ちがう料理になります。正解がないので、何度でも遊びたくなる。この自由さが、楽しさの中心です。' });
+
+/* 6. 今どこまで：9マス → 画像認識を強調 → そのマスが課題の見出しへ */
+frame({ html: tiles(false), n: 'ここからは、今の完成度です。予定している9つの機能のうち、6つができています。センサー、サーバー、2つの画面、切る演出と火の演出です。残りは、野菜の追加、料理の演出、そして細かい画像認識です。' });
+frame({ html: tiles(true), call: [{ on: ['pc:x' + HOT], text: 'いちばんの課題', tone: 'warn', below: true }],
+  n: 'この中でいちばん大きな課題が、細かい画像認識です。包丁や野菜の動きをカメラで読み取る所で、この作品の要と言える部分です。' });
+for (let n = 1; n <= ISSUES.length; n++) frame({ html: issues(n), n: IS_N[n - 1] });
+
+/* 7. これから */
+frame({
+  html: `<div class="f">${HD('pl', 'これから<span class="draft">仮</span>')}<div class="plan">${PLAN.map(([v, d, g, xs], i) =>
+    `<div class="pv" data-k="pl:v${i}"><div class="pvh"><span class="pvv">${v}</span><span class="pvd">${d}</span></div><div class="pvg">${g}</div>${xs.map(x => `<div class="pvx">${x}</div>`).join('')}</div>`).join('')}</div></div>`,
+  n: 'これからの予定です。12月末のVer1.0では、通しで遊べる状態にします。カメラを画面に合わせ、画像認識を仕上げ、野菜の追加と料理の演出を作ります。1月末のVer1.5では、くまに出して採点する所と、料理の写真を画面に出す所を作り、会場の明かりで学び直します。',
+});
+
+/* 8. まとめ */
+const ASKS = ['複数のカメラを画面に合わせる、良い方法はあるか', '子どもに遊んでもらうなら、どこに置くと良いか', 'どんな料理があると、子どもは喜ぶか'];
+const POINTS2 = ['おもちゃで料理すると、画面では本物の料理になる', '切る・入れる・振る・焼くまでが動いている', '次は、細かい画像認識を仕上げる'];
+frame({
+  html: `<div class="f sum">${HD('sm', 'まとめ')}
+    <div class="sb">${K('sm:h0', '本日の要点', 'smh')}${POINTS2.map((t, i) => K('sm:p' + i, t, 'li s')).join('')}</div>
+    <div class="sb">${K('sm:h1', '意見をもらいたい点', 'smh o')}${ASKS.map((t, i) => K('sm:a' + i, t, 'li s q')).join('')}</div></div>`,
+  n: 'まとめです。ブリブリクッキングは、おもちゃで料理すると、画面では本物の料理になる遊びです。今は、切る、入れる、振る、焼くまでが動いていて、次は細かい画像認識を仕上げます。ご意見をいただきたいのは3つです。複数のカメラを画面に合わせる良い方法、子どもに遊んでもらうなら置く場所、そして子どもが喜ぶ料理です。ご清聴ありがとうございました。',
+});
+
+/* 一番後ろ：技術構成（b キー）→ 予備：カメラの合わせ方（c キー） */
+const BACKUP = F.length;
+for (let s = 0; s <= 5; s++) frame({ html: sys(s), call: SYS_CALL[s] || undefined, n: SYS_N[s] });
+const BACKUP_CAM = F.length;
+CAMFIX.forEach(o => frame(o));
+
+/* =========================================================================
+   Morph engine (adapted from cp-20/regex-calc)
+   ========================================================================= */
+// morph: short with a fast start, so a click feels immediate. fade: the crossfade for everything else
+const D = 260, FADE = 140, EASE = 'cubic-bezier(.2,.9,.3,1)';
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const stage = document.getElementById('stage');
+let scale = 1, cur = -1, curEl = null, ghosts = [];
+
+function fit() {
+  const portrait = innerHeight > innerWidth * 1.15;
+  document.body.classList.toggle('portrait', portrait);
+  scale = portrait ? innerWidth / 1920 : Math.min(innerWidth / 1920, innerHeight / 1080);
+  stage.style.transform = `translate(-50%,-50%) scale(${scale})`;
+  // snap the stage's top-left corner to a whole device pixel, so text is not drawn at half-pixel offsets (blurry)
+  const r = stage.getBoundingClientRect(), d = devicePixelRatio || 1;
+  const dx = Math.round(r.left * d) / d - r.left, dy = Math.round(r.top * d) / d - r.top;
+  if (dx || dy) stage.style.transform = `translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px)) scale(${scale})`;
+}
+addEventListener('resize', () => { fit(); if (cur >= 0) show(cur, false); });
+fit();
+
+function build(i) {
+  const t = document.createElement('template');
+  t.innerHTML = F[i].html.trim();
+  return t.content.firstElementChild;
+}
+const rel = (r, sr) => ({ l: (r.left - sr.left) / scale, t: (r.top - sr.top) / scale, w: r.width / scale, h: r.height / scale });
+const q = (el, k) => el.querySelector(`[data-k="${k}"]`);
+/* markers hug the ink, with the same padding on all four sides */
+const MCTX = document.createElement('canvas').getContext('2d');
+const MCACHE = new Map();
+function fm(node) {
+  const cs = getComputedStyle(node);
+  const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  let m = MCACHE.get(font);
+  if (!m) {
+    MCTX.font = font;
+    const H = MCTX.measureText('H'), x = MCTX.measureText('x');
+    m = { font, fa: H.fontBoundingBoxAscent, fd: H.fontBoundingBoxDescent, cap: H.actualBoundingBoxAscent, xh: x.actualBoundingBoxAscent, fs: parseFloat(cs.fontSize) };
+    MCACHE.set(font, m);
+  }
+  return m;
+}
+const measure = (m, s) => { MCTX.font = m.font; return MCTX.measureText(s); };
+function inkRect(m, text, box) {
+  const base = box.t + (box.h - (m.fa + m.fd)) / 2 + m.fa;
+  let top, bottom;
+  if (/^[acemnorsuvwxz]+$/.test(text)) { top = base - m.xh; bottom = base; }
+  else if (/[^\x00-\x7f]/.test(text)) { const t = measure(m, text); top = base - t.actualBoundingBoxAscent; bottom = base + t.actualBoundingBoxDescent; }
+  else { top = base - m.cap; bottom = base; }
+  const f = measure(m, text[0]), l = measure(m, text[text.length - 1]);
+  const left = box.l - f.actualBoundingBoxLeft, right = box.l + box.w - l.width + l.actualBoundingBoxRight;
+  const p = m.fs * .14;
+  return { l: left - p, t: top - p, w: right - left + 2 * p, h: bottom - top + 2 * p };
+}
+function markEl(r, tone, k, draw) {
+  const d = document.createElement('div');
+  d.className = 'mark ' + tone; d.dataset.k = k; d.dataset.plate = '';
+  Object.assign(d.style, { left: r.l + 'px', top: r.t + 'px', width: r.w + 'px', height: r.h + 'px', borderRadius: Math.min(r.h, r.w) * .24 + 'px' });
+  return d;
+}
+/* one marker per run of adjacent highlighted glyphs, plus explicit ones */
+function addMarks(el, fr) {
+  const sr = stage.getBoundingClientRect();
+  const out = [];
+  let run = null;
+  for (const g of el.querySelectorAll('.g')) {
+    const tone = g.classList.contains('m-a') ? 'a' : g.classList.contains('m-o') ? 'o' : null;
+    const r = g.getBoundingClientRect();
+    if (!tone) { run = null; continue; }
+    if (run && run.tone === tone && Math.abs(run.top - r.top) < 4 && Math.abs(r.left - run.right) < 4) {
+      run.gs.push(g); run.right = r.right; run.draw = run.draw || g.classList.contains('mw');
+    } else out.push(run = { tone, top: r.top, right: r.right, gs: [g], k: 'mark:' + g.dataset.k, draw: g.classList.contains('mw') });
+  }
+  const marks = out.map(run => {
+    const a = rel(run.gs[0].getBoundingClientRect(), sr), b = rel(run.gs[run.gs.length - 1].getBoundingClientRect(), sr);
+    const box = { l: a.l, t: a.t, w: b.l + b.w - a.l, h: a.h };
+    return markEl(inkRect(fm(run.gs[0]), run.gs.map(g => g.textContent).join(''), box), run.tone, run.k, run.draw);
+  });
+  for (const m of fr.mark || []) {
+    const node = q(el, m.on[0]); if (!node) continue;
+    const rg = document.createRange(); rg.selectNodeContents(node);
+    const mt = fm(node), r = inkRect(mt, node.textContent, rel(rg.getBoundingClientRect(), sr));
+    marks.push(markEl(r, m.tone || 'a', m.k, m.draw));
+  }
+  // markers sit above panels and plates but below the text, which is positioned and comes later in the DOM
+  for (const d of marks) { d.style.zIndex = 0; el.insertBefore(d, el.querySelector('.code, .tabs') || null); }
+}
+/* code blocks: the background is a separate plate so it can morph without dragging its glyphs */
+function addPlates(el) {
+  const sr = stage.getBoundingClientRect();
+  for (const b of el.querySelectorAll('[data-box]')) {
+    const r = rel(b.getBoundingClientRect(), sr);
+    const p = document.createElement('div');
+    p.className = 'plate'; p.dataset.k = 'plate:' + b.dataset.box; p.dataset.plate = '';
+    Object.assign(p.style, { left: r.l + 'px', top: r.t + 'px', width: r.w + 'px', height: r.h + 'px' });
+    el.insertBefore(p, el.querySelector('.code'));
+  }
+}
+/* the comparison table: a tinted column behind the new third column */
+function addColBg(el, fr) {
+  if (!fr.colbg) return;
+  const sr = stage.getBoundingClientRect();
+  const head = q(el, 'cm:n'), last = q(el, 'cm:n' + (ROWS.length - 1));
+  if (!head || !last) return;
+  const a = rel(head.getBoundingClientRect(), sr), b = rel(last.getBoundingClientRect(), sr);
+  const L = Math.min(a.l, b.l) - 34, R = Math.max(a.l + a.w, b.l + b.w) + 34;
+  const d = document.createElement('div');
+  d.className = 'colbg';
+  Object.assign(d.style, { left: L + 'px', top: a.t - 30 + 'px', width: R - L + 'px', height: b.t + b.h - a.t + 70 + 'px' });
+  el.prepend(d);
+}
+function addCalls(el, fr, idx) {
+  if (!fr.call) return;
+  const sr = stage.getBoundingClientRect();
+  fr.call.forEach((c, n) => {
+    const rs = c.on.map(k => q(el, k)).filter(Boolean).map(x => x.getBoundingClientRect());
+    if (!rs.length) return;
+    const L = Math.min(...rs.map(r => r.left)), R = Math.max(...rs.map(r => r.right));
+    const T = Math.min(...rs.map(r => r.top)), B = Math.max(...rs.map(r => r.bottom));
+    const d = document.createElement('div');
+    d.className = `call ${c.tone || ''} ${c.below ? 'below' : ''}`;
+    d.dataset.k = `call:${idx}:${n}`; d.dataset.call = ''; d.dataset.on = c.on.join(' ');
+    d.innerHTML = c.text;
+    el.appendChild(d);
+    const w = d.offsetWidth, h = d.offsetHeight;
+    const cx = ((L + R) / 2 - sr.left) / scale;
+    const left = Math.max(40, Math.min(1880 - w, cx - w / 2));
+    d.style.left = left + 'px';
+    d.style.top = (c.below ? (B - sr.top) / scale + 24 : (T - sr.top) / scale - h - 24) + 'px';
+    d.style.setProperty('--tl', (cx - left - 14) + 'px');
+    d.style.transformOrigin = `${cx - left}px ${c.below ? '0' : '100%'}`;
+  });
+}
+function decorate(el, fr, idx) { addPlates(el); addMarks(el, fr); addColBg(el, fr); addCalls(el, fr, idx); }
+function snapshot(root) {
+  const m = new Map();
+  if (!root) return m;
+  for (const el of root.querySelectorAll('[data-k]')) {
+    const cs = getComputedStyle(el);
+    m.set(el.dataset.k, { r: el.getBoundingClientRect(), c: cs.color, bg: cs.backgroundColor, bc: cs.borderTopColor, st: cs.stroke, o: cs.opacity, el });
+  }
+  return m;
+}
+function settle() {
+  for (const a of document.getAnimations()) { try { a.finish(); } catch (_) {} }
+  for (const gh of ghosts) gh.remove();
+  ghosts = [];
+}
+function show(i, animate) {
+  i = Math.max(0, Math.min(F.length - 1, i));
+  settle();
+  const snap = animate && !REDUCED ? snapshot(curEl) : null;
+  // keys the previous frame lacks can start where they were in an earlier frame
+  if (snap && F[i].pre != null) {
+    const need = (F[i].preKeys || []).filter(k => !snap.has(k));
+    if (need.length) {
+      const g = build(F[i].pre);
+      g.style.visibility = 'hidden';
+      stage.appendChild(g);
+      decorate(g, F[F[i].pre], F[i].pre);
+      const s2 = snapshot(g);
+      for (const k of need) if (s2.has(k)) snap.set(k, Object.assign(s2.get(k), { pre: true }));
+      g.remove();
+    }
+  }
+  const el = build(i);
+  stage.appendChild(el);
+  decorate(el, F[i], i);
+  const old = curEl;
+  curEl = el; cur = i;
+
+  if (snap && old) {
+    const matched = new Set();
+    const flip = (node, s, delay) => {
+      const r = node.getBoundingClientRect();
+      if (!r.width && !r.height) return;
+      const dx = (s.r.left - r.left) / scale, dy = (s.r.top - r.top) / scale;
+      const cs = getComputedStyle(node);
+      const tf = node.dataset.plate !== undefined
+        ? `translate(${dx}px,${dy}px) scale(${s.r.width / r.width},${s.r.height / r.height})`
+        : `translate(${dx}px,${dy}px) scale(${r.height ? s.r.height / r.height : 1})`;
+      if (s.pre) { // starts where it was in an earlier frame: appear there, then move
+        node.animate([
+          { transform: tf, opacity: 0, easing: 'linear' },
+          { transform: tf, opacity: cs.opacity, offset: .25, easing: EASE },
+          { transform: 'none', opacity: cs.opacity },
+        ], { duration: D * 1.4, fill: 'backwards' });
+        return;
+      }
+      node.animate([
+        { transform: tf, color: s.c, backgroundColor: s.bg, borderColor: s.bc, opacity: s.o },
+        { transform: 'none', color: cs.color, backgroundColor: cs.backgroundColor, borderColor: cs.borderTopColor, opacity: cs.opacity },
+      ], { duration: D, easing: EASE, delay, fill: 'backwards' });
+      // svg icons: carry the stroke colour too
+      if (node instanceof SVGElement && node.classList.contains('ic') && s.st && s.st !== cs.stroke)
+        for (const p of node.querySelectorAll('path,circle')) p.animate([{ stroke: s.st }, { stroke: getComputedStyle(p).stroke }], { duration: D, easing: EASE, delay, fill: 'backwards' });
+    };
+    /* a callout appears with the frame, or, if anything is still moving, once it has mostly landed */
+    const moves = [...el.querySelectorAll('[data-k]')].some(a => {
+      const s = snap.get(a.dataset.k) || (a.dataset.from && snap.get(a.dataset.from));
+      if (!s) return false;
+      const r = a.getBoundingClientRect();
+      return Math.abs(s.r.left - r.left) + Math.abs(s.r.top - r.top) > 2;
+    });
+    const callAt = new Map();
+    for (const c of el.querySelectorAll('[data-call]')) callAt.set(c, moves ? D * .6 : 0);
+    const fadeIn = (node) => {
+      const isCall = node.dataset && node.dataset.call !== undefined;
+      node.animate([{ opacity: 0 }, { opacity: getComputedStyle(node).opacity }],
+        { duration: FADE, delay: isCall ? callAt.get(node) || 0 : 0, easing: 'ease-out', fill: 'backwards' });
+    };
+    const walk = (node) => {
+      for (const ch of node.children) {
+        const k = ch.dataset.k;
+        if (k !== undefined) {
+          const s = snap.get(k);
+          if (s) { matched.add(k); flip(ch, s, 0); }
+          else if (ch.dataset.from && snap.get(ch.dataset.from)) flip(ch, snap.get(ch.dataset.from), 0);
+          else fadeIn(ch);
+        } else if (ch.querySelector('[data-k]')) walk(ch);
+        else fadeIn(ch);
+      }
+    };
+    walk(el);
+    for (const [k, s] of snap) if (matched.has(k)) s.el.style.visibility = 'hidden';
+    ghosts.push(old);
+    old.style.pointerEvents = 'none';
+    old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, easing: 'ease-out', fill: 'forwards' })
+      .onfinish = () => { old.remove(); ghosts = ghosts.filter(x => x !== old); };
+  } else if (old) old.remove();
+
+  document.getElementById('nIdx').textContent = `${i + 1} / ${F.length}`;
+  document.getElementById('nPrev').disabled = i === 0;
+  document.getElementById('nNext').disabled = i === F.length - 1;
+  renderNotes();
+  if (location.hash !== '#' + (i + 1)) { try { history.replaceState(null, '', '#' + (i + 1)); } catch (_) {} }
+}
+
+/* =========================================================================
+   Rehearsal aids: timer (t, r = reset) and script notes (n)
+   ========================================================================= */
+const timerEl = document.getElementById('timer'), notesEl = document.getElementById('notes');
+let t0 = 0;
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function tick() {
+  const s = t0 ? (performance.now() - t0) / 1000 : 0;
+  timerEl.innerHTML = `${mmss(s)}<small>目標4:30〜5:00</small>`;
+  timerEl.className = s >= 300 ? 'over' : s >= 270 ? 'ok' : '';
+}
+setInterval(() => { if (!timerEl.hidden) tick(); }, 250);
+function toggleTimer() { timerEl.hidden = !timerEl.hidden; tick(); }
+function renderNotes() { if (!notesEl.hidden) notesEl.innerHTML = `<b>${cur + 1} / ${F.length}</b>${E(F[cur].n || '')}`; }
+function toggleNotes() { notesEl.hidden = !notesEl.hidden; renderNotes(); }
+
+/* =========================================================================
+   Navigation
+   ========================================================================= */
+function next() { if (!t0 && cur === 0) t0 = performance.now(); show(cur + 1, true); }
+function prev() { show(cur - 1, true); }
+
+addEventListener('keydown', e => {
+  const k = e.key;
+  if (['ArrowRight', ' ', 'PageDown', 'Enter', 'ArrowDown'].includes(k)) { e.preventDefault(); next(); }
+  else if (['ArrowLeft', 'PageUp', 'Backspace', 'ArrowUp'].includes(k)) { e.preventDefault(); prev(); }
+  else if (k === 'Home') show(0, false);
+  else if (k === 'End') show(F.length - 1, false);
+  else if (k === 'b') show(BACKUP, false);
+  else if (k === 'c') show(BACKUP_CAM, false);
+  else if (k === 't') toggleTimer();
+  else if (k === 'r') { t0 = 0; tick(); }
+  else if (k === 'n') toggleNotes();
+  else if (k === 'f') { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch (_) {} }
+});
+
+// mouse click / tap on the slide (left third = back), or swipe left/right
+(function pointerNav() {
+  let p0 = null;
+  addEventListener('pointerdown', e => { if (e.isPrimary) p0 = { x: e.clientX, y: e.clientY, t: e.timeStamp, el: e.target }; });
+  addEventListener('pointercancel', () => { p0 = null; });
+  addEventListener('pointerup', e => {
+    if (!p0) return;
+    const dx = e.clientX - p0.x, dy = e.clientY - p0.y, dt = e.timeStamp - p0.t, el = p0.el; p0 = null;
+    if (el.closest('#nav, #notes, #timer, a, button')) return;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { dx < 0 ? next() : prev(); return; }
+    if (Math.hypot(dx, dy) > 12 || dt > 600 || !el.closest('#stage')) return;
+    const r = stage.getBoundingClientRect();
+    e.clientX < r.left + r.width / 3 ? prev() : next();
+  });
+  document.getElementById('nPrev').onclick = prev;
+  document.getElementById('nNext').onclick = next;
+  document.getElementById('nNotes').onclick = toggleNotes;
+  document.getElementById('nTimer').onclick = toggleTimer;
+})();
+
+function start() {
+  const h = parseInt(location.hash.slice(1), 10);
+  show(isNaN(h) ? 0 : h - 1, false);
+  addEventListener('hashchange', () => { const n = parseInt(location.hash.slice(1), 10) - 1; if (!isNaN(n) && n !== cur) show(n, false); });
+}
+// load every embedded face up front: callouts, plates and markers are measured right after layout
+(document.fonts ? Promise.all([...document.fonts].map(f => f.load().catch(() => {}))).then(() => document.fonts.ready) : Promise.resolve()).then(start);
+window.__deck = { F, show, next, prev, get cur() { return cur; } };
+</script>
+</body>
+</html>
