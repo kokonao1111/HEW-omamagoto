@@ -531,6 +531,8 @@ body.portrait #notes{bottom:calc(60px + env(safe-area-inset-bottom))}
 .tiles .tile{height:94px;font-size:32px;border-radius:22px}
 .tiles{gap:16px}
 .toy .w{text-align:center;line-height:1.25}
+
+#notes{white-space:pre-line}
 </style>
 <!-- 表紙と最後の野菜の絵：いらすとや（https://www.irasutoya.com/ ナス・ピーマン・ニンジンと、その断面のイラスト） -->
 </head>
@@ -926,7 +928,7 @@ frame({
     <div class="cvt" style="top:631px;--d:1900">${K('cv:one', '実際に触って、リアルに料理を<br>体験しながら遊べる、おままごと', 'body')}</div>
     ${coverVeg()}
     <div class="team cvp" style="position:absolute;left:210px;right:210px;top:872px;--d:3200">${K('cv:team', 'IA12A チーム２', 'tmt', 'span')}<span class="tmsep"></span>${MEMBERS.map((t, i) => K('cv:m' + i, t, 'tmn', 'span')).join('')}</div></div>`,
-  n: 'みなさん、子どものころ、おままごとってやりましたか？（2 秒待つ）私たちは、そのおままごとで、実際のおもちゃと、電子上にあるおままごとのゲームを合わせたものを開発しています。',
+  n: '私たちは、ブリクックという、実際に触って、リアルに料理を体験しながら遊べるおままごとを開発しています。IA12A チーム2の小林です。よろしくお願いします。',
 });
 
 /* 2〜5. 料理アプリ → リアルのおままごと
@@ -945,8 +947,8 @@ const app = done => `<div class="f">${VHD()}
                      [['ap:nh', '画面を触るだけ', { hl: 'o', w: true }], ['ap:n', 'で、料理をしている感じがない']]) : ''}</div>`;
 frame({ html: app(false), call: [{ on: ['ap:bar'], text: '指でタップするだけ', below: true }], callDelay: 1900,
   fx: (el, a, fwd) => fwd && stag(el.querySelectorAll('.appbar .abt'), 'tap', 480, 650),
-  n: '料理のアプリって、画面をタップして、切ったり焼いたりしますよね。' });
-frame({ html: app(true), n: '見た目は本物みたいで楽しい。でも、画面を触るだけなので、実際に料理をしている感じはありません。' });
+  n: 'ブリクックを作ろうと思ったきっかけは、こんな課題を見つけたことでした。料理アプリや、電子のおままごとでは、切る、炒める、盛る、完成と、指でタップするだけです。' });
+frame({ html: app(true), n: 'なので、料理をしている感じはありません。ですが、画面の中では、見た目が本物みたいに変わります。' });
 
 const toyPics = done => {
   const w = done ? 230 : 380, h = Math.round(w * 281 / 300);
@@ -960,25 +962,25 @@ const toyPics = done => {
 };
 frame({ html: toyPics(false), call: [{ on: ['rl:v1'], text: 'にんじんのまま', below: true }], callDelay: 780,
   fx: (el, a, fwd) => { if (!fwd) return; const p = q(el, 'rl:v1'); p.insertAdjacentHTML('beforeend', '<div class="slash"></div><div class="slash s2"></div>'); p.classList.add('shake'); },
-  n: '（にんじんを見せる）じゃあ、おもちゃはどうか。このにんじん、切っても焼いても、にんじんのままです。' });
-frame({ html: toyPics(true), n: 'そのかわり、手で触って自由に遊べて、小さい子どもならではの創造性も育ちます。でも、見た目は変わりません。' });
+  n: 'では、リアルのおままごとのおもちゃはどうか。こちらは、手で切ったり、焼いたりできます。' });
+frame({ html: toyPics(true), n: '手で触って自由に遊べて、創造性も育ちます。ですが、切っても焼いても、見た目はまったく変わりません。' });
 
 /* 6・7. ○×表：どちらも片方だけ → 両方あればいい（ブリクックの列が入る） */
 frame({ html: `<div class="f c">${VHD()}${K('cm:h1', 'どちらも、片方だけ', 'lead')}${cmp(false)}</div>`,
   fx: (el, a, fwd) => { if (!fwd) return; const ic = el.querySelectorAll('.cmp .ic'); inAs(ic, 'none', 0); stag(ic, 'drawn', 120, 380); },
-  n: '並べると、デジタルは見た目が変わるけど、触れない。リアルは触れるけど、見た目が変わらない。どっちも片方だけなんです。' });
+  n: '並べてみると、デジタルは、見た目は変わるけど、手で触って遊べない。リアルは、手で触って遊べるけど、見た目は変わらない。どちらも片方だけです。' });
 frame({ html: `<div class="f c">${VHD()}${K('cm:h2', 'だったら、両方あればいい。', 'lead')}${cmp(true)}</div>`, colbg: true,
-  n: '（間）だったら、両方あればいい。' });
+  n: '（ひと呼吸）だったら、両方あればいい。' });
 
 /* 8・9. 最先端のおままごと → それが、ブリクック（名前が表紙の位置から1文字ずつ入る） */
 frame({ html: `<div class="f c">${VHD()}${K('sx:1', '両方のいいところをとった', 'lead')}<div class="display o">${line([['sxg', '最先端のおままごと']])}</div></div>`,
   fx: el => inAs(el.querySelectorAll('[data-k^="sxg"]'), 'pop', 55, 260),
-  n: '両方のいいところをとった、最先端のおままごとを作りました。' });
+  n: 'そこで私たちは、両方のいいところをとった、最先端のおままごとを作りました。' });
 frame({ html: `<div class="f c"><div class="lead o">${line([['sxg', '最先端のおままごと']])}</div>${K('sx:3', 'それが', 'body')}
     <div class="ttl"><div class="row display nmbig">${line([['nm', 'ブリ'], ['nmb', 'クック']])}</div></div>
     ${K('sx:4', '子どもも大人も、実際に触って、<br>リアルに料理を体験しながら遊べる', 'body')}</div>`,
   pre: 0, preKeys: NM_KEYS,
-  n: '（間）それが、ブリクックです。子どもも大人も、実際に触って、リアルに料理を体験しながら遊べる。そんな遊びを届けます。' });
+  n: '（ひと呼吸）それが、ブリクックです。子どもも大人も、実際に触って、リアルに料理を体験しながら遊べます。' });
 
 /* 10・11. 遊びかた：キッチンの中は自由、おわりは「出す › 食べる」。くまのお客さん */
 const FREE2 = ['切らなくてもいい', '塩をたくさん振ってもいい', '順番も自由'];
@@ -996,12 +998,12 @@ function flow2(free) {
   });
   h += K('fl:ar2', '›', 'flar', 'div', ` style="${rect(1550, 300, 60, FH)}"`);
   h += K('fl:bear', pic(IMG.bear, 130, 130, 'くまのお客さん', 65), 'bear2', 'div', ` style="${at(1655, 440)}"`);
-  h += K('fl:bl', 'くまのお客さん', 'flzl', 'div', ` style="${rect(1570, 580, 300, 40)};text-align:center"`);
+  h += K('fl:bl', 'お客さん', 'flzl', 'div', ` style="${rect(1570, 580, 300, 40)};text-align:center"`);
   if (free) {
     h += `<div class="flfree" style="top:650px">${FREE2.map((t, i) => K('fl:f' + i, t, 'chip good')).join('')}</div>`;
     h += `<div class="flcap low" style="top:790px">${K('fl:fun', '毎回ちがう料理になる', 'title o')}</div>`;
   } else {
-    h += `<div class="flcap" style="top:660px">${K('fl:cap1', '1 回 2〜3 分で、作って、くまに出す', 'lead')}</div>`;
+    h += `<div class="flcap" style="top:660px">${K('fl:cap1', '1 回 2〜3 分で、作って、お客さんに出す', 'lead')}</div>`;
   }
   return h + '</div>';
 }
@@ -1012,7 +1014,7 @@ frame({ html: flow2(false),
     const b = q(el, 'fl:bear'); b.style.setProperty('--fd', (900 + FLOW.length * 420) + 'ms'); b.classList.add('hop');
     b.insertAdjacentHTML('beforeend', '<span class="heart" aria-hidden="true">♥</span>');
   },
-  n: '遊びかたは、おもちゃのキッチンで、切る、入れる、振る、焼く。できたら、くまのお客さんに出します。じゃあ、やってみます。（デモ 1 分 30 秒：① 切る ② 入れて焼く ③ 塩を多めに振る。最後に「お皿に盛ってくまに出す所は、1 月に作ります」）' });
+  n: '遊びかたです。おもちゃのキッチンで、切って、入れて、塩こしょうを振って、焼く。できた料理は、くまなどの、お客さんに出します。今できている所を、実際に動かしてみます。\n（デモ 約1分）\n① 野菜を置く：「野菜を台に置くと……画面にも野菜が出てきます。」\n② 塩こしょうを振る：「塩こしょうを振ると……センサーが読み取って、画面に出ます。」\n③ 火をつける：「火は、今はボタンでつけます。コンロのつまみは、12月に付けます。」\n④ 電子レンジ：「電子レンジの扉を開けて……閉めると、画面の扉も動きます。」\nしめ：「まだ途中ですが、おもちゃと画面をつなぐ、土台となる部分はできています。これから筐体も仕上げて、お皿に盛ってお客さんに出す所まで、1月までに着々と完成させていきます。」' });
 frame({ html: flow2(true),
   fx: el => {
     const cs = [0, 1, 2, 3].map(i => q(el, 'fl:c' + i));
@@ -1024,7 +1026,7 @@ frame({ html: flow2(true),
     };
     later(1600, () => { shuffle(); FXT.push(setInterval(shuffle, 2400)); });
   },
-  n: '順番も量も自由で、切らなくても、塩をたくさん振ってもいい。正解がないから、毎回ちがう料理になります。' });
+  n: 'キッチンの中は自由です。切らなくてもいいし、塩をたくさん振って、しょっぱくしてもいい。順番も、作る人しだいです。だから、毎回ちがう料理になります。' });
 
 /* 12・13. 完成度：15マス → 画像認識を強調 */
 frame({ html: tiles(false),
@@ -1034,9 +1036,9 @@ frame({ html: tiles(false),
     const n = el.querySelector('.pcbig .a'); n.textContent = '0';
     for (let k = 1; k <= DONE_N; k++) later(330 + (k - 1) * 110, () => { n.textContent = k; });
   },
-  n: '完成度は、予定の機能 15 のうち 7 つ。センサー、サーバー、2 つの画面、切る演出、火の演出、電子レンジの扉は、それぞれ動いています。残りは、つまみを台に付けること、カメラ 3 台をまとめること、出して採点する所、料理の写真、電子レンジで温める所、野菜の追加、料理の演出、それから画像認識です。' });
+  n: '現在の完成度です。予定の機能15個のうち、7個ができました。まだ作っていない所もありますが、' });
 frame({ html: tiles(true), fx: el => q(el, 'pc:x' + HOT).classList.add('pulse'), call: [{ on: ['pc:x' + HOT], text: 'いちばんの課題', tone: 'warn', below: true }],
-  n: '中でもいちばんの課題が、この作品の要、画像認識です。' });
+  n: '中でもいちばんの課題が、この細かい画像認識です。' });
 
 /* 14〜16. 課題と対策：強調したマスがそのまま見出しになり、1行ずつ増える（いつまで付き） */
 const ISSUES2 = [
@@ -1051,9 +1053,9 @@ const issues2 = n => `<div class="f tight">${IHD()}
   <div class="isg isg4">${K('is:h0', '課題', 'ish')}<div></div>${K('is:h1', '対策', 'ish a')}${K('is:h2', 'いつまで', 'ish')}
   ${ISSUES2.slice(0, n).map(([t, s, f, w], i) => `<div class="isi" data-k="is:i${i}"><div class="ist">${t}</div><div class="iss">${s}</div></div>${ARR('is:a' + i)}${K('is:f' + i, f, 'isf')}${K('is:w' + i, w, 'iswhen')}`).join('')}</div></div>`;
 const IS_N2 = [
-  '課題は 3 つ。1 つ目は、カメラごとに見え方がちがって、画面の位置とずれること。全部のカメラを台の位置にそろえて直します。',
-  '2 つ目は、切った野菜みたいな小さい物や、手で隠れた包丁を見落とすこと。角度を変えて写真を撮り足して、学習し直します。',
-  '3 つ目は、会場の明かりで認識がぶれること。カメラの明るさを固定して、会場の明かりで学習し直します。',
+  '課題は3つあります。1つ目は、カメラが何台もあって、カメラごとに見え方がちがうので、画面とずれることです。全部のカメラを「台の座標」にそろえてから画面に出すことで、直します。',
+  '2つ目は、切った野菜のような小さい物や、手で隠れた包丁が苦手なことです。角度を変えて写真を何百枚も撮り足して、学習し直します。真横から見るカメラも足します。',
+  '3つ目は、会場の明かりで認識がぶれることです。カメラの明るさを固定して、会場の明かりで学習し直します。ここはVer1.5で直します。',
 ];
 for (let n = 1; n <= ISSUES2.length; n++) frame({ html: issues2(n), n: IS_N2[n - 1],
   fx: el => {
@@ -1076,7 +1078,7 @@ frame({
     stag(t.querySelectorAll('.tli > span:last-child'), 'lrise', 260, 460);
     inAs(PLAN.map((_, i) => q(el, 'pl:v' + i)), 'rise', 170, 1250);
   },
-  n: '12 月末の Ver1.0 では、つまみを台に付けて画面とつなぎ、画像認識を仕上げ、電子レンジで温める所も作って、通しで遊べるようにします。1 月末の Ver1.5 では、出して採点する所と料理の写真を作って、会場の明かりで仕上げます。',
+  n: 'これからです。12月末のVer1.0では、つまみや電子レンジも入れて、通しで遊べるようにします。1月末のVer1.5では、採点と料理の写真まで作ります。',
 });
 
 const vegJoin = () => `<div class="vjrow" aria-label="なす・ピーマン・にんじんのおもちゃが、くっついて元にもどる">${VEG.map(([l, r], i) => (r = r || l) &&
@@ -1084,7 +1086,7 @@ const vegJoin = () => `<div class="vjrow" aria-label="なす・ピーマン・�
 /* 18〜20. まとめ：要点（番号つき・いちばん大事な所にマーカー）→ 意見をもらいたい点 → ありがとうございました */
 const POINTS3 = [
   [['sm:p0a', '実際に触って、', { hl: 'a', w: true }], ['sm:p0b', 'リアルに料理を体験しながら遊べる', { hl: 'a', w: true }]],
-  [['sm:p1', '切る・入れる・振る・焼くが、それぞれ動いている']],
+  [['sm:p1', 'おもちゃと画面が、もうつながっている']],
   [['sm:p2', '次は、細かい画像認識を仕上げる']],
 ];
 const numList = (p, items, tone, cls = '') => `<div class="nl ${cls}">${items.map((t, i) =>
@@ -1092,17 +1094,17 @@ const numList = (p, items, tone, cls = '') => `<div class="nl ${cls}">${items.ma
 frame({
   html: `<div class="f">${HD('sm', 'まとめ')}${K('sm:h0', '本日の要点', 'lead')}${numList('sm:p', POINTS3, 'a')}</div>`,
   fx: (el, a, fwd) => { if (!fwd) return; el.querySelectorAll('.nli').forEach((r, i) => inAs(r.querySelectorAll('[data-k]'), 'rise', 0, 220 + i * 170)); el.querySelectorAll('.mark').forEach(m => { m.dataset.delay = 900; }); },
-  n: 'まとめると、実際に触って、リアルに料理を体験しながら遊べるおままごとで、次は画像認識を仕上げます。',
+  n: '本日の要点です。1つ目、実際に触って、リアルに料理を体験しながら遊べること。2つ目、野菜、塩こしょう、電子レンジの扉で、おもちゃと画面がもうつながっていること。3つ目、次は、細かい画像認識を仕上げることです。',
 });
 frame({
   html: `<div class="f">${HD('sm', 'まとめ')}${K('sm:h1', '意見をもらいたい点', 'lead o')}${numList('sm:q', ASKS, 'o', 'q')}</div>`,
   fx: (el, a, fwd) => { if (!fwd) return; el.querySelectorAll('.nli').forEach((r, i) => inAs(r.querySelectorAll('[data-k]'), 'rise', 0, 220 + i * 170)); },
-  n: 'ご意見をいただきたいのは、カメラの合わせ方、置く場所、子どもが喜ぶ料理の 3 つです。',
+  n: 'ご意見をいただきたいのは、カメラの合わせ方、置く場所、子どもが喜ぶ料理の3つです。ぜひ教えてください。',
 });
 frame({
   html: `<div class="f c thx">${vegJoin()}${K('sm:ty', 'ご清聴ありがとうございました', 'msg2')}${K('sm:nm', 'ブリクック', 'body')}</div>`,
   fx: (el, a, fwd) => fwd && inAs([q(el, 'sm:ty'), q(el, 'sm:nm')], 'rise', 160, 1150),
-  n: '（間）ありがとうございました。',
+  n: 'ご清聴ありがとうございました。',
 });
 const MAIN_N = F.length;
 
@@ -1613,7 +1615,7 @@ function tick() {
 }
 setInterval(() => { if (!timerEl.hidden) tick(); }, 250);
 function toggleTimer() { timerEl.hidden = !timerEl.hidden; tick(); }
-function renderNotes() { if (!notesEl.hidden) notesEl.innerHTML = `<b>${cur + 1} / ${F.length}</b>${E(F[cur].n || '')}`; }
+function renderNotes() { try { presRender(); } catch (_) {} if (!notesEl.hidden) notesEl.innerHTML = `<b>${cur + 1} / ${F.length}</b>${E(F[cur].n || '')}`; }
 function toggleNotes() { notesEl.hidden = !notesEl.hidden; renderNotes(); }
 
 /* =========================================================================
@@ -1633,6 +1635,7 @@ addEventListener('keydown', e => {
   else if (k === 't') toggleTimer();
   else if (k === 'r') { t0 = 0; tick(); }
   else if (k === 'n') toggleNotes();
+  else if (k === 'p') openPresenter();
   else if (k === 'f') { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch (_) {} }
 });
 
@@ -1663,6 +1666,78 @@ function start() {
 }
 // load every embedded face up front: callouts, plates and markers are measured right after layout
 (document.fonts ? Promise.all([...document.fonts].filter(f => /Deck/.test(f.family)).map(f => f.load().catch(() => {}))).then(() => document.fonts.ready) : Promise.resolve()).then(start);
+
+/* =========================================================================
+   発表者用の画面（p キー）：台本だけを別のウィンドウに出す。
+   プロジェクターを「拡張」にして、スライドはプロジェクター、この画面は手元の PC に置く。
+   ========================================================================= */
+let presWin = null;
+const PRES_CSS = `
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#16181d;color:#f4f2ee;font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:22px 30px;gap:18px}
+.top{display:flex;align-items:baseline;gap:24px;font-variant-numeric:tabular-nums}
+.pg{font-size:30px;font-weight:700;color:#ff8a8f}
+.tm{font-size:30px;font-weight:700}
+.tm.ok{color:#ffd166}.tm.over{color:#ff6b6b}
+.goal{font-size:15px;color:#9aa0a8}
+.sp{flex:1}
+.hint{font-size:14px;color:#9aa0a8}
+.now{flex:1;overflow:auto;font-size:34px;line-height:1.7;white-space:pre-line;font-weight:500}
+.nx{border-top:1px solid #3a3e47;padding-top:12px;font-size:20px;line-height:1.6;color:#9aa0a8;white-space:pre-line;max-height:28%;overflow:auto}
+.nx b{color:#c9ced6;margin-right:.6em}
+.bk{display:inline-block;margin-left:10px;padding:2px 10px;border:1px solid #9aa0a8;border-radius:6px;font-size:14px;color:#9aa0a8;vertical-align:middle}
+`;
+function presRender() {
+  if (!presWin || presWin.closed) return;
+  const d = presWin.document, $ = id => d.getElementById(id);
+  if (!$('now')) return;
+  const nx = F[cur + 1];
+  $('pg').textContent = `${cur + 1} / ${F.length}`;
+  $('bk').hidden = cur < MAIN_N;
+  $('now').textContent = F[cur].n || '（このスライドの台本はありません）';
+  $('nx').innerHTML = nx ? `<b>次（${cur + 2}）</b>${E(nx.n || '')}` : '<b>最後のスライドです</b>';
+  presTick();
+}
+function presTick() {
+  if (!presWin || presWin.closed) return;
+  const el = presWin.document.getElementById('tm'); if (!el) return;
+  const s = t0 ? (performance.now() - t0) / 1000 : 0;
+  el.textContent = mmss(s);
+  el.className = 'tm' + (s >= 300 ? ' over' : s >= 270 ? ' ok' : '');
+}
+setInterval(presTick, 250);
+function openPresenter() {
+  if (presWin && !presWin.closed) { presWin.focus(); presRender(); return; }
+  presWin = window.open('', 'burikukku-presenter', 'popup=yes,width=1000,height=720');
+  if (!presWin) { alertNoPopup(); return; }
+  const d = presWin.document;
+  d.open();
+  d.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>台本 ― ブリクック Ver0.5</title><style>${PRES_CSS}</style></head><body>
+<div class="top"><span class="pg" id="pg"></span><span class="bk" id="bk" hidden>予備</span><span class="tm" id="tm">0:00</span><span class="goal">目標 4:30〜5:00</span><span class="sp"></span><span class="hint">→ / スペース：次　← ：戻る　r：タイマーを 0 に</span></div>
+<div class="now" id="now"></div>
+<div class="nx" id="nx"></div>
+</body></html>`);
+  d.close();
+  // この画面を選んでいる時も、キーやリモコンでスライドを送れるようにする
+  d.addEventListener('keydown', e => {
+    const k = e.key;
+    if (['ArrowRight', ' ', 'PageDown', 'Enter', 'ArrowDown'].includes(k)) { e.preventDefault(); next(); }
+    else if (['ArrowLeft', 'PageUp', 'Backspace', 'ArrowUp'].includes(k)) { e.preventDefault(); prev(); }
+    else if (k === 'Home') show(0, false);
+    else if (k === 'End') show(F.length - 1, false);
+    else if (k === 'b') show(BACKUP, false);
+    else if (k === 'c') show(BACKUP_CAM, false);
+    else if (k === 'r') { t0 = 0; tick(); presTick(); }
+  });
+  presRender();
+}
+function alertNoPopup() {
+  notesEl.hidden = false;
+  notesEl.innerHTML = '<b>発表者用の画面</b>ウィンドウが開けませんでした。アドレスバーの右に出るポップアップのマークを押して「常に許可」にしてから、もう一度 p を押してください。';
+}
+addEventListener('beforeunload', () => { try { presWin && presWin.close(); } catch (_) {} });
 window.__deck = { F, show, next, prev, get cur() { return cur; } };
 </script>
 </body>
