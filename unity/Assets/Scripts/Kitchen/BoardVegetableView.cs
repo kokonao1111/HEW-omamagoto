@@ -344,6 +344,18 @@ namespace Omamagoto.Kitchen
             halves.Clear();
         }
 
+        /// <summary>
+        /// まな板の丸ごとの野菜を消す（マウスのテストで、まな板の外へ持っていって、ふつうの動かせる野菜に変えたとき。2026-12-07）。
+        /// 切ったかけらは、消さずに残す。同じ野菜の position がまた届けば、また出る
+        /// </summary>
+        public void RemoveWhole()
+        {
+            if (isCut) return;
+            foreach (Transform child in wholeRoot) DestroyPiece(child);
+            wholeRoot.DetachChildren();
+            wholeDoneness = 0;
+        }
+
         void HandleReset(ScreenEvent e)
         {
             targetPosition = KitchenLayout.BoardCenter;

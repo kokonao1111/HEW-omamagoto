@@ -923,6 +923,36 @@ namespace Omamagoto.Testing
             return best;
         }
 
+        Vector2 boardDragMm = new Vector2(-1, -1); // まな板の野菜を最後に動かした所（mm）
+
+        /// <summary>
+        /// まな板の野菜を、まな板の外（フライパン・台の上など）で放したら、ふつうの動かせる野菜に変える（2026-12-07）。
+        /// ユーザー「再生したときにまな板に出てくる野菜は、フライパンに置けない」：まな板の野菜は位置だけ動く作りで、
+        /// フライパンの中の物（焼ける・転がる）にならなかった。焼け具合はそのまま
+        /// </summary>
+        void TurnBoardVegetableIntoItemIfOffBoard()
+        {
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (board == null || board.Item == null || board.IsCut || board.Root == null || board.Root.childCount == 0) return;
+            if (boardDragMm.x < 0) return;
+            float x = boardDragMm.x, y = boardDragMm.y;
+            boardDragMm = new Vector2(-1, -1);
+            bool onBoard = x >= KitchenLayout.BoardX && x <= KitchenLayout.BoardX + KitchenLayout.BoardWidth
+                        && y >= KitchenLayout.BoardY && y <= KitchenLayout.BoardY + KitchenLayout.BoardDepth;
+            if (onBoard) return;
+            var item = new SeenItem
+            {
+                Item = board.Item,
+                X = (x - KitchenLayout.StoveX) / KitchenLayout.StoveWidth,
+                Y = y / (KitchenLayout.StoveY + KitchenLayout.StoveDepth),
+            };
+            items.Add(item);
+            if (board.WholeDoneness > 0) pendingDoneness.Add((KitchenLayout.StoveAreaToWorld(item.X, item.Y), board.WholeDoneness, Time.time + 1f));
+            board.RemoveWhole();
+            sender.Items("stove", items.ToArray()); // すぐ出す（消えて見えないように）
+            lastSent = Time.time;
+        }
+
         /// <summary>まな板の丸ごとの野菜と、マウスの画面の上の距離（ピクセル）。ない・切ったあとは無限</summary>
         float BoardVegetableDistance(Camera camera, Vector2 pointer)
         {
@@ -946,6 +976,7 @@ namespace Omamagoto.Testing
             Vector2 flat = PushOut(Foot.Circle(new Vector2(hit.point.x, hit.point.z), 0.035f), boardObstacles).Center;
             float x = Mathf.Clamp(flat.x * 1000, 0, KitchenLayout.Width);
             float y = Mathf.Clamp(flat.y * 1000, 0, KitchenLayout.Depth);
+            boardDragMm = new Vector2(x, y);
             float u = (x - KitchenLayout.BoardX) / KitchenLayout.BoardWidth;
             float depthRatio = (y - KitchenLayout.BoardY) / KitchenLayout.BoardDepth;
             float v = KitchenLayout.BoardYFromFront ? depthRatio : 1 - depthRatio;
@@ -1004,6 +1035,7 @@ namespace Omamagoto.Testing
         /// <summary>つかんでいた物を放す。ピースは重力で落ちる（フライパンの上なら、フライパンの中の物になる＝焼ける）</summary>
         void ReleaseGrabbed()
         {
+            if (draggingBoard) TurnBoardVegetableIntoItemIfOffBoard();
             draggingBoard = false;
             if (heldPiece == null) return;
             heldPiece.isKinematic = false;
