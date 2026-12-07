@@ -161,12 +161,18 @@ namespace Omamagoto.Kitchen
             }
             if (e.Item == null || Find(e.Item) == null) return;
             if (e.Visible == false) return;
-            if (e.Item != item || wholeRoot.childCount == 0)
+            bool changed = e.Item != item || wholeRoot.childCount == 0;
+            if ((changed || !isCut) && e.X != null && e.Y != null)
             {
-                Show(e.Item); // ちがう野菜がのった → 切り直し
+                targetPosition = KitchenLayout.BoardToWorld(e.X.Value, e.Y.Value);
+                // まな板の外（マウスのテストで動かしたとき）は、その下の物の上にのせる（12-07。前はまな板の高さのまま浮いた）
+                targetPosition.y = KitchenLayout.ToWorld(0, 0, KitchenLayout.StoveSurfaceZ(targetPosition.x * 1000, targetPosition.z * 1000)).y;
+            }
+            if (changed)
+            {
+                Show(e.Item); // ちがう野菜がのった → 切り直し（届いた位置に出す）
             }
             if (isCut) return; // 切ったあとは、半分をその場に残す
-            if (e.X != null && e.Y != null) targetPosition = KitchenLayout.BoardToWorld(e.X.Value, e.Y.Value);
             if (e.Rotation != null) targetYaw = -e.Rotation.Value; // カメラの角度は左回り、Unity の Y 回転は右回り
         }
 
@@ -314,6 +320,27 @@ namespace Omamagoto.Kitchen
                 if (toPlate) pan.PutOnPlate(pieces[i].gameObject, i * secondsBetweenPieces, slot: i);
                 else pan.Receive(pieces[i].gameObject, i * secondsBetweenPieces, new Vector2(0, center));
             }
+        }
+
+        /// <summary>
+        /// 今まな板にある、切ったかけらを、消さずに「ばらばらの物」（重さで動く・マウスでつまめる）として残す（2026-12-07）。
+        /// マウスのテストで、別の野菜をまな板にのせるときに使う（ちがう野菜がのると、ふつうは前のかけらを消して切り直すので）。
+        /// 残したかけらは、リセットで消す
+        /// </summary>
+        public void ReleasePieces()
+        {
+            foreach (var half in halves)
+            {
+                if (half == null) continue;
+                if (half.TryGetComponent(out Rigidbody body))
+                {
+                    body.isKinematic = false;
+                    body.useGravity = true;
+                    body.WakeUp();
+                }
+                flying.Add(half);
+            }
+            halves.Clear();
         }
 
         void HandleReset(ScreenEvent e)
@@ -768,6 +795,8 @@ namespace Omamagoto.Kitchen
             body.linearDamping = 0.5f;
             body.angularDamping = 1f;
             body.interpolation = RigidbodyInterpolation.Interpolate;
+            // 速く動いても、フライパンのうすい底をぬけにくくする（2026-12-07。動かないあいだ（isKinematic）も使える方式）
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             body.isKinematic = true;
         }
 
@@ -815,8 +844,35 @@ namespace Omamagoto.Kitchen
             }
         }
 
+        BoxCollider wholeBox;
+        int wholeBoxVersion = -1;
+
+        /// <summary>
+        /// 丸ごとの野菜に、形を囲む箱の当たり判定を付ける（2026-12-07。前はなかったので、上に置いたフライパンがめりこんだ）。
+        /// 位置はカメラ（マウスのテスト）が決めるので、重力では動かない（kinematic）。切ったら外す
+        /// </summary>
+        void UpdateWholeBody()
+        {
+            if (wholeBox == null)
+            {
+                // ?? は使わない（Unity のエディターでは、ない部品の GetComponent が本当の null を返さないことがある）
+                if (!wholeRoot.TryGetComponent(out wholeBox)) wholeBox = wholeRoot.gameObject.AddComponent<BoxCollider>();
+                if (!wholeRoot.TryGetComponent(out Rigidbody body)) body = wholeRoot.gameObject.AddComponent<Rigidbody>();
+                body.isKinematic = true;
+                body.useGravity = false;
+            }
+            bool on = !isCut && wholeRoot.childCount > 0;
+            wholeBox.enabled = on;
+            if (!on || wholeBoxVersion == cutVersion) return;
+            wholeBoxVersion = cutVersion; // 野菜がかわったら、箱の大きさを測り直す
+            Bounds local = LocalBounds(wholeRoot);
+            wholeBox.center = local.center;
+            wholeBox.size = local.size;
+        }
+
         void Update()
         {
+            UpdateWholeBody();
             if (!isCut)
             {
                 float k = 1 - Mathf.Exp(-followSpeed * Time.deltaTime); // フレームの速さが変わっても同じ動きになる

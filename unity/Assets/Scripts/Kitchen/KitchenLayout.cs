@@ -94,6 +94,7 @@ namespace Omamagoto.Kitchen
         /// </summary>
         public static Vector3 StoveAreaToWorld(float u, float v)
         {
+            // コンロの範囲の外（u < 0：まな板・電子レンジのほう）も、台の上ならそのまま置ける（12-07。マウスのテストで、台のどこへでも動かせるように）
             float x = StoveX + u * StoveWidth, y = v * (StoveY + StoveDepth);
             return ToWorld(x, y, StoveSurfaceZ(x, y));
         }
@@ -118,7 +119,21 @@ namespace Omamagoto.Kitchen
         {
             if (Distance(x, y, PanCenterMm.x, PanCenterMm.y) < PanInnerRadius) return PanFloorZ;  // ふちの内側
             bool onStove = x >= StoveX && x <= StoveX + StoveWidth && y >= StoveY && y <= StoveY + StoveDepth;
-            return onStove ? StoveTopZ : 0;
+            if (onStove) return StoveTopZ;
+            // コンロの外：まな板の上・電子レンジの上（12-07。台のどこへでも置けるようにしたので、めりこまないように）
+            bool onBoard = x >= BoardX && x <= BoardX + BoardWidth && y >= BoardY && y <= BoardY + BoardDepth;
+            if (onBoard) return BoardThickness;
+            bool onMicrowave = x >= MicrowaveX && x <= MicrowaveX + MicrowaveWidth && y >= MicrowaveY && y <= MicrowaveY + MicrowaveDepth;
+            if (onMicrowave) return MicrowaveHeight;
+            return 0;
+        }
+
+        /// <summary>コンロのあたりの位置 u・v で、台の上におさまる範囲（u：台の左はし〜右はし、v：台の手前〜奥）</summary>
+        public static Vector2 ClampToTable(float u, float v)
+        {
+            float uMin = -StoveX / StoveWidth, uMax = (Width - StoveX) / StoveWidth;
+            float vMax = Depth / (StoveY + StoveDepth);
+            return new Vector2(Mathf.Clamp(u, uMin, uMax), Mathf.Clamp(v, 0, vMax));
         }
 
         static float Distance(float x1, float y1, float x2, float y2)

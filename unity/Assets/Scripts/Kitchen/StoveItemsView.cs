@@ -14,6 +14,10 @@ namespace Omamagoto.Kitchen
     ///
     /// 形は、models に本番の 3D モデル（GLB）があればそれを使う（2026-11-30。Art/Models/Food の丸ごと版）。
     /// ないときは仮の形（丸と円柱を組み合わせただけ）。
+    ///
+    /// フライパンの中に落ちて止まった物は、物理（重さ・重力・すべる・転がる・ぶつかる）で動かす（2026-12-07。マウスのテスト用）。
+    /// フライパンを動かす・振る・傾けると、中の物がすべったり転がったりする。届いた位置が動いたら（つかんで動かしたら）、物理をやめる。
+    /// （本物のカメラにつなぐと、本物のフライパンの中で動いた位置が届くので、そのときは見直す）
     /// </summary>
     public class StoveItemsView : MonoBehaviour
     {
@@ -57,6 +61,15 @@ namespace Omamagoto.Kitchen
         const float Gravity = 9.8f;
         float lastItemsTime = -999;
 
+        // フライパンといっしょに動く（2026-12-07）
+        PanView pan;
+        bool panSearched;
+        readonly Dictionary<Transform, Quaternion> restRotations = new Dictionary<Transform, Quaternion>(); // 出したときの向き
+        readonly Dictionary<Transform, Vector3> physicsAnchors = new Dictionary<Transform, Vector3>();  // 物理で動いている物と、物理にしたときの届いた位置
+        readonly Dictionary<Transform, Vector3> rawTargets = new Dictionary<Transform, Vector3>();      // 届いた位置（フライパンをよける前）
+        readonly Dictionary<Transform, bool> ignoringPan = new Dictionary<Transform, bool>();   // フライパンとぶつからないことにしているか
+        Collider[] panColliders;
+
         /// <summary>今出ている物の数（テスト用）</summary>
         public int VisibleCount
         {
@@ -92,6 +105,30 @@ namespace Omamagoto.Kitchen
         {
             router.OnItems -= HandleItems;
             router.OnReset -= HandleReset;
+            if (pan != null) pan.Shaken -= HandleShaken;
+            panSearched = false;
+        }
+
+        /// <summary>フライパンを、はじめて使うときにさがす（ないシーンでは、物理にしない）</summary>
+        void FindPan()
+        {
+            if (panSearched) return;
+            panSearched = true;
+            pan = FindAnyObjectByType<PanView>();
+            if (pan != null) pan.Shaken += HandleShaken;
+        }
+
+        /// <summary>フライパンを大きく振った：中の物（物理で動いている物）を、少し上へ跳ねさせる（あおる手助け）</summary>
+        void HandleShaken(float strength)
+        {
+            foreach (var shape in physicsAnchors.Keys)
+            {
+                var body = shape.GetComponent<Rigidbody>();
+                if (body == null || body.isKinematic) continue;
+                body.WakeUp();
+                body.linearVelocity += pan.transform.up * UnityEngine.Random.Range(0.35f, 0.6f) * (0.6f + 0.6f * strength);
+                body.angularVelocity += UnityEngine.Random.insideUnitSphere * 5f;
+            }
         }
 
         void HandleItems(ScreenEvent e)
@@ -105,7 +142,9 @@ namespace Omamagoto.Kitchen
             {
                 if (string.IsNullOrEmpty(item.Item)) continue;
                 if (!positions.ContainsKey(item.Item)) positions[item.Item] = new List<Vector3>();
-                positions[item.Item].Add(KitchenLayout.StoveAreaToWorld(Mathf.Clamp01(item.X), Mathf.Clamp01(item.Y)));
+                // コンロの範囲の外（台の上のほかの所）も受けつける（12-07。前はコンロの範囲に押しこめていた）
+                Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
+                positions[item.Item].Add(KitchenLayout.StoveAreaToWorld(uv.x, uv.y));
             }
 
             foreach (var kind in shown.Keys) if (!positions.ContainsKey(kind)) positions[kind] = new List<Vector3>();
@@ -132,6 +171,7 @@ namespace Omamagoto.Kitchen
                 }
                 int nearest = NearestIndex(remaining, shape.gameObject.activeSelf ? shape.position : remaining[0]);
                 Vector3 target = FitAroundPan(remaining[nearest], RadiusOf(shape));
+                rawTargets[shape] = remaining[nearest];
                 remaining.RemoveAt(nearest);
                 if (!shape.gameObject.activeSelf) shape.position = target; // 新しく出た物は、その場に出す
                 shape.gameObject.SetActive(true);
@@ -156,6 +196,7 @@ namespace Omamagoto.Kitchen
 
         void HideAll()
         {
+            ignoringPan.Clear(); // かくすと、フライパンとぶつからない設定は消える（Unity のきまり）
             foreach (var list in shown.Values)
             {
                 foreach (var shape in list) shape.gameObject.SetActive(false);
@@ -169,11 +210,122 @@ namespace Omamagoto.Kitchen
                 HideAll();
                 return;
             }
-            foreach (var shape in modelShapes) shape.localScale = Vector3.one * modelScale * SizeOf(shape.name); // 再生中に変えても、すぐ合わせる
+            foreach (var shape in modelShapes)
+            {
+                // 再生中に変えても、すぐ合わせる（同じ大きさなら入れない。物理で動いている物を、毎フレームゆらさないように）
+                Vector3 scale = Vector3.one * modelScale * SizeOf(shape.name);
+                if (shape.localScale != scale) shape.localScale = scale;
+            }
+            FindPan();
             foreach (var pair in targets)
             {
-                if (pair.Key.gameObject.activeSelf) Follow(pair.Key, pair.Value);
+                Transform shape = pair.Key;
+                if (!shape.gameObject.activeSelf)
+                {
+                    ignoringPan.Remove(shape); // かくすと、ぶつからない設定は消える（Unity のきまり）
+                    StopPhysics(shape);
+                    continue;
+                }
+                Vector3 target = pair.Value;
+                bool inPan = pan != null && IsInPan(target);
+                if (physicsAnchors.TryGetValue(shape, out Vector3 anchor))
+                {
+                    // 物理で動いている。届いた位置が動いた（つかんで動かした・カメラが動いたのを見た）ら、物理をやめる
+                    var moved = new Vector2(target.x - anchor.x, target.z - anchor.z);
+                    if (inPan && moved.magnitude < 0.015f)
+                    {
+                        KeepInPan(shape);
+                        continue;
+                    }
+                    StopPhysics(shape);
+                }
+                if (!restRotations.ContainsKey(shape)) restRotations[shape] = shape.rotation;
+                IgnorePanCollision(shape, inPan); // ふちを越えて落ちるあいだは、フライパンとぶつからない
+                Follow(shape, target);
+                // フライパンの中に落ちて止まったら、物理で動かす
+                fallSpeeds.TryGetValue(shape, out float falling);
+                if (inPan && pan.IsResting && falling == 0 && Vector3.Distance(shape.position, target) < 0.003f) StartPhysics(shape, target);
             }
+        }
+
+        /// <summary>
+        /// フライパンの中に落ちて止まった物を、物理で動かす（重さ・重力・すべる・転がる・ぶつかる）。
+        /// これで、フライパンを動かす・振る・傾けると、中の物がすべったり転がったりする
+        /// </summary>
+        void StartPhysics(Transform shape, Vector3 target)
+        {
+            var body = shape.GetComponent<Rigidbody>();
+            if (body == null) return;
+            IgnorePanCollision(shape, false); // フライパンにのる・ぶつかる
+            physicsAnchors[shape] = target;
+            shape.position += Vector3.up * 0.001f;
+            body.isKinematic = false;
+            body.useGravity = true;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.WakeUp();
+        }
+
+        /// <summary>物理をやめて、届いた位置へ動かすのにもどす（動かされた・フライパンの外へ出された・かくした）</summary>
+        void StopPhysics(Transform shape)
+        {
+            if (!physicsAnchors.Remove(shape)) return;
+            var body = shape.GetComponent<Rigidbody>();
+            if (body != null)
+            {
+                if (!body.isKinematic)
+                {
+                    body.linearVelocity = Vector3.zero;
+                    body.angularVelocity = Vector3.zero;
+                }
+                body.isKinematic = true;
+                body.useGravity = false;
+                body.interpolation = RigidbodyInterpolation.None;
+            }
+            fallSpeeds[shape] = 0;
+            if (restRotations.TryGetValue(shape, out Quaternion rest)) shape.rotation = rest; // 転がった向きを、もとにもどす
+        }
+
+        /// <summary>
+        /// 物理で動いている物が、フライパンから大きく出たら（底の下・ふちの外）、フライパンの中へもどす
+        /// （傾けすぎても、中の物は落とさない。12-07 にユーザーが決めた）
+        /// </summary>
+        void KeepInPan(Transform shape)
+        {
+            Vector3 local = pan.transform.InverseTransformPoint(shape.position);
+            float rim = KitchenLayout.PanRadius / 1000f + 0.03f;
+            if (local.y > -0.03f && new Vector2(local.x, local.z).magnitude < rim) return;
+            var body = shape.GetComponent<Rigidbody>();
+            Vector3 back = pan.transform.TransformPoint(new Vector3(0, 0.03f, 0));
+            if (body != null)
+            {
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+                body.position = back;
+            }
+            shape.position = back;
+        }
+
+        /// <summary>
+        /// 届いた位置 raw（フライパンをよける前）の物が、今、画面のどこにあるか。
+        /// フライパンの中で物理で動いた物は、届いた位置からずれているので、マウスでつかむときに使う。見つからなければ raw
+        /// </summary>
+        public Vector3 ShownPosition(Vector3 raw)
+        {
+            Transform best = null;
+            float bestDistance = 0.03f;
+            foreach (var pair in rawTargets)
+            {
+                if (!pair.Key.gameObject.activeSelf) continue;
+                float distance = Vector3.Distance(pair.Value, raw);
+                if (distance < bestDistance)
+                {
+                    best = pair.Key;
+                    bestDistance = distance;
+                }
+            }
+            return best != null ? best.position : raw;
         }
 
         /// <summary>
@@ -280,6 +432,7 @@ namespace Omamagoto.Kitchen
             if (TryCreateModel(kind, root))
             {
                 MeasureFootprint(root);
+                AddBody(root);
                 root.localScale = Vector3.one * modelScale * SizeOf(kind);
                 modelShapes.Add(root);
                 root.gameObject.SetActive(false);
@@ -294,8 +447,79 @@ namespace Omamagoto.Kitchen
                 default: Part(root, PrimitiveType.Sphere, new Vector3(0, 0.025f, 0), new Vector3(0.05f, 0.05f, 0.05f), stemMaterial); break;
             }
             MeasureFootprint(root);
+            AddBody(root);
             root.gameObject.SetActive(false);
             return root;
+        }
+
+        /// <summary>野菜の表面（油をひいたフライパンの上で、すべりやすく、少しはずむ）</summary>
+        static PhysicsMaterial vegetableSurface;
+        static PhysicsMaterial VegetableSurface => vegetableSurface ??= new PhysicsMaterial("Vegetable")
+        {
+            dynamicFriction = 0.3f,
+            staticFriction = 0.4f,
+            bounciness = 0.15f,
+            frictionCombine = PhysicsMaterialCombine.Minimum,
+            bounceCombine = PhysicsMaterialCombine.Average,
+        };
+
+        /// <summary>
+        /// 当たり判定（形を囲む箱）を付ける（2026-12-07）。前はなかったので、上から落としたフライパンが野菜を通りぬけた。
+        /// 位置はこのコンポーネントが決める（カメラの見た位置）ので、重力では動かない（kinematic）。フライパンは、この上にのる・押される
+        /// </summary>
+        static void AddBody(Transform root)
+        {
+            foreach (var old in root.GetComponentsInChildren<Collider>(true)) Destroy(old); // 仮の形の部品に付いていた当たり判定
+            var result = new Bounds();
+            bool first = true;
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null) continue;
+                Bounds b = filter.sharedMesh.bounds;
+                Matrix4x4 toRoot = root.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                    Vector3 p = toRoot.MultiplyPoint3x4(corner);
+                    if (first)
+                    {
+                        result = new Bounds(p, Vector3.zero);
+                        first = false;
+                    }
+                    else result.Encapsulate(p);
+                }
+            }
+            if (first) return;
+            var box = root.gameObject.AddComponent<BoxCollider>();
+            box.center = result.center;
+            box.size = result.size;
+            box.sharedMaterial = VegetableSurface;
+            var body = root.gameObject.AddComponent<Rigidbody>();
+            body.mass = 0.08f;
+            body.linearDamping = 0.1f;
+            body.angularDamping = 0.4f;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            body.isKinematic = true;
+            body.useGravity = false;
+        }
+
+        /// <summary>
+        /// フライパンの中の物と、フライパンは、ぶつからないことにする（中の物はフライパンといっしょに動かすので、
+        /// ぶつかると、フライパンを押してがたがたする）。フライパンの外の物とは、ぶつかる
+        /// </summary>
+        void IgnorePanCollision(Transform shape, bool ignore)
+        {
+            if (pan == null) return;
+            if (ignoringPan.TryGetValue(shape, out bool now) && now == ignore) return;
+            ignoringPan[shape] = ignore;
+            panColliders ??= pan.GetComponentsInChildren<Collider>(true);
+            foreach (var mine in shape.GetComponentsInChildren<Collider>(true))
+            {
+                foreach (var panCollider in panColliders)
+                {
+                    if (panCollider != null) Physics.IgnoreCollision(mine, panCollider, ignore);
+                }
+            }
         }
 
         /// <summary>

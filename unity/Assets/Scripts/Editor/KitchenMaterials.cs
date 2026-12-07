@@ -1,4 +1,5 @@
 using System.IO;
+using Omamagoto.Kitchen;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -51,7 +52,24 @@ namespace Omamagoto.Editor
         public static Material BurnerAluminum => Plain("BurnerAluminum", new Color(0.5f, 0.5f, 0.5f), smoothness: 0.45f, metallic: 0.9f);
         public static Material BurnerPort => Plain("BurnerPort", new Color(0.01f, 0.01f, 0.01f), smoothness: 0.2f);
         public static Material IgniterCeramic => Plain("IgniterCeramic", new Color(0.93f, 0.92f, 0.88f), smoothness: 0.75f);
-        public static Material GasFlame => Particle("GasFlame", "generated/flame_gas.png", ParticleBlend.Add, new Color(1.6f, 1.6f, 1.8f));
+        /// <summary>
+        /// ガスの炎。2026-12-07：画像を貼る Particles/Unlit をやめて、計算で炎を描く専用のシェーダー（Assets/Shaders/GasFlame.shader）にした。
+        /// 内炎と外炎の二重の形・下から上へ流れるゆらぎ・先のゆれ・強火のちらつき・フライパンに当たる所をぼかす
+        /// </summary>
+        public static Material GasFlame => FlameCone("GasFlame", core: false);
+
+        /// <summary>ガスの炎の内炎（小さくくっきりした明るい青）。2026-12-07</summary>
+        public static Material GasFlameCore => FlameCone("GasFlameCore", core: true);
+
+        /// <summary>ガスの炎の「円すいの膜」のマテリアル（Assets/Shaders/GasFlameCone.shader）。色・明るさは GasFlameLook（再生中に作るときと同じ値）</summary>
+        static Material FlameCone(string name, bool core)
+        {
+            Material material = LoadOrCreate(name, GasFlameLook.ShaderName);
+            if (core) GasFlameLook.ApplyCore(material);
+            else GasFlameLook.ApplyOuter(material);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
 
         // ---- 電子レンジ ----
         public static Material ApplianceWhite => Plain("ApplianceWhite", new Color(0.92f, 0.92f, 0.91f), smoothness: 0.62f);

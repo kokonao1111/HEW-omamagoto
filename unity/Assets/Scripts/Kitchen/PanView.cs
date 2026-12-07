@@ -11,7 +11,11 @@ namespace Omamagoto.Kitchen
     /// - ピースを受け取る（Receive）：山なりに飛ばしてフライパンに入れる。火がついていれば、ジュッと湯気が上がる
     /// - 火（GasBurnerView）がついているあいだ、フライパンが温まり、中のピースが焼けて色が変わる。湯気が上がり、ピースがときどき跳ねる
     /// - serve：フライパンのピースを皿に移す
-    /// - reset：中を空にして、冷ます（ピースを消すのは、ピースを作った側。CarrotView など）
+    /// - reset：中を空にして、冷ます（ピースを消すのは、ピースを作った側。CarrotView など）。持ち上げていたら、五徳の上にもどす
+    /// - 持つ（Hold・Release。2026-12-07）：持ち上げて動かす・傾ける。中のピースは、重さ（物理）でいっしょに動く。
+    ///   すばやく振ると、中のピースが跳ねる（Shaken）。コンロからはなすと、熱くならない。
+    ///   はなすと、本物の物理（重さ・重力・ぶつかる）で落ちて、下の物にのる（皿にかかれば斜め・はみ出せば落ちる）
+    ///   今はマウスのテスト（VegetableTestSender の V キー）から使う。あとで M5（傾き・振り）やカメラからも同じように使える
     ///
     /// このコンポーネントは、フライパン（底の真ん中が原点）に付ける。
     /// </summary>
@@ -51,7 +55,20 @@ namespace Omamagoto.Kitchen
         [SerializeField] int platePerLayer = 10;
         [Tooltip("ピースを並べる円の半径（m）")]
         [SerializeField] float plateLayoutRadius = 0.045f;
-        const float DropHeight = 0.02f;         // この高さまで飛ばして、そこから落とす
+        const float DropHeight = 0.02f;         // この高さまで飛ばして、そこから落とす（物のいちばん下の高さ）
+
+        [Header("持つ（2026-12-07）")]
+        [Tooltip("持ったフライパンが、手の位置に追いつくまでの時間（秒）のめやす")]
+        [SerializeField] float holdFollowSeconds = 0.05f;
+        [Tooltip("持ったフライパンが動く速さの上限（m/秒）。速すぎると、中のピースが底をぬける")]
+        [SerializeField] float holdMaxSpeed = 1.5f;
+        [Tooltip("これより大きく横にゆさぶると（m/秒²）、中のピースが跳ねる。ふつうに動かして止めるだけでは跳ねないように、大きめ")]
+        [SerializeField] float shakeAcceleration = 8f;
+        [Tooltip("跳ねたあと、次に跳ねられるまでの秒数")]
+        [SerializeField] float shakeCooldown = 0.25f;
+        [Tooltip("五徳からこれだけはなれると（m）、熱がとどかなくなる")]
+        [SerializeField] float heatReach = 0.04f;
+        const float FallenDepth = 0.01f;        // ピースの原点が、フライパンの底よりこれだけ下にあったら「ぬけて落ちた」とする（m）
 
         readonly List<CookablePiece> inPan = new List<CookablePiece>();
         readonly List<CookablePiece> onPlate = new List<CookablePiece>();
@@ -84,6 +101,16 @@ namespace Omamagoto.Kitchen
         void Awake()
         {
             steam = KitchenParticles.CreateSteam(transform, steamMaterial, panSpotRadius);
+            restPosition = transform.position;
+            restRotation = transform.rotation;
+            body = GetComponent<Rigidbody>();
+            if (body == null) body = gameObject.AddComponent<Rigidbody>();
+            body.isKinematic = true; // 五徳の上・持っているあいだは止める（手で動かす）。はなすと重力で落ちる
+            body.useGravity = false;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            KitchenPhysics.AddMissingColliders(); // 五徳・電子レンジ・塩こしょうにも当たり判定（はなしたフライパンがのる・ぶつかる）
+            placement = new PanPlacement(transform);
+            BuildPhysicsShape();
         }
 
         void OnEnable()
@@ -114,6 +141,10 @@ namespace Omamagoto.Kitchen
                 : floor + new Vector3(offset.Value.x, DropHeight, offset.Value.y);
             // 場所を決めたときは、向きもそのまま（回すと、となりと重なることがある）
             Quaternion rotation = offset == null ? RandomYaw(piece.transform.rotation) : piece.transform.rotation;
+            // 物の中心ではなく、物のいちばん下が底の少し上に来るようにする（2026-12-07）。
+            // 前は中心を底の 2 cm 上に下ろしていたので、大きなにんじんの半分は、下のはしが底より下にめりこんだまま手をはなし、
+            // うすい底の当たり判定をぬけて、コンロの上に落ちた（上から見た向きを回しても、上下の大きさは変わらない）
+            spot.y += BelowPivot(piece);
             Flight.Begin(piece, spot, rotation, seconds: 0.7f, arcHeight: 0.12f, delay: delay, onLanded: () =>
             {
                 if (cookable != null) inPan.Add(cookable);
@@ -195,6 +226,7 @@ namespace Omamagoto.Kitchen
 
         void HandleReset(ScreenEvent e)
         {
+            PutBackNow();
             inPan.Clear();
             onPlate.Clear();
             Heat = 0;
@@ -206,8 +238,9 @@ namespace Omamagoto.Kitchen
         void Update()
         {
             inPan.RemoveAll(piece => piece == null); // 消えたピース（リセットなど）は数えない
+            PickUpFallen();
 
-            float fire = burner != null ? burner.Flame : 0;
+            float fire = burner != null ? burner.Flame * HeatReachFactor() : 0; // 持ち上げてコンロからはなすと、熱くならない
             Heat = Mathf.Lerp(Heat, fire, 1 - Mathf.Exp(-Time.deltaTime / heatUpSeconds));
             if (fire == 0 && Heat < 0.02f) Heat = 0;
 
@@ -232,6 +265,390 @@ namespace Omamagoto.Kitchen
             body.WakeUp();
             body.linearVelocity += Vector3.up * Random.Range(0.08f, 0.14f) + Random.insideUnitSphere * 0.02f;
             body.angularVelocity += Random.insideUnitSphere * 3f;
+        }
+
+        /// <summary>
+        /// フライパンの底をぬけて下に落ちたピースを、フライパンの中へもどす（2026-12-07。念のための安全策）。
+        /// 跳ねたときなどに、うすい底の当たり判定をぬけることがあるので
+        /// </summary>
+        void PickUpFallen()
+        {
+            // フライパンの向きで見る（持ち上げて傾けていても、底の下・ふちの外に出たら「落ちた」とする）。
+            // 傾けすぎても、中のピースは落とさない（12-07 ユーザーが決めた）
+            float rimRadius = KitchenLayout.PanRadius / 1000f + FallenDepth;
+            foreach (var piece in inPan)
+            {
+                var pieceBody = piece.GetComponent<Rigidbody>();
+                if (pieceBody == null || pieceBody.isKinematic || Flight.IsFlying(piece.gameObject)) continue;
+                Vector3 local = transform.InverseTransformPoint(piece.transform.position);
+                Vector2 flat = new Vector2(local.x, local.z);
+                if (local.y > -FallenDepth && flat.magnitude < rimRadius) continue;
+                Vector2 offset = Vector2.ClampMagnitude(flat, panSpotRadius);
+                pieceBody.linearVelocity = Vector3.zero;
+                pieceBody.angularVelocity = Vector3.zero;
+                Vector3 back = transform.TransformPoint(new Vector3(offset.x, PanFloorHeight + DropHeight, offset.y));
+                back += transform.up * BelowPivot(piece.gameObject);
+                pieceBody.position = back;
+                piece.transform.position = back;
+            }
+        }
+
+        /// <summary>物の原点から、物のいちばん下（当たり判定の下のはし）までの高さ（m）。当たり判定がなければ 0</summary>
+        static float BelowPivot(GameObject piece)
+        {
+            float below = 0;
+            foreach (var c in piece.GetComponentsInChildren<Collider>())
+            {
+                if (!c.enabled || c.isTrigger) continue;
+                below = Mathf.Max(below, piece.transform.position.y - c.bounds.min.y);
+            }
+            return below;
+        }
+
+        // ---------------- 持つ（2026-12-07） ----------------
+        // 持っているあいだは、手で動かす（kinematic。ぶつかっても止まらないので、PanPlacement で下の物より上を通す）。
+        // 手をはなすと（12-07 ユーザー「はなすとすぐ落ちて、コンロにもどせない・いつも斜めになる」で直した）：
+        //   - コンロの近く（五徳から 7 cm 以内）：五徳の上の元の位置へ、すっと吸いよせて置く（Placing）
+        //   - ほかの所：まっすぐにもどしてから、ゆっくり下ろす（Lowering）。何かにふれたら、そこから本物の物理にまかせる（Free）
+        //     → 皿にかかっていれば斜めになり、台のはしからはみ出していれば落ちる
+        //   - はなしたときの勢いは残さない（どこかへすべっていかないように）
+        // 物理で動いたあと、五徳の上にほぼまっすぐ止まったら、元の位置にぴったりもどして止める
+
+        enum HoldState { Resting, Held, Placing, Lowering, Free }
+
+        /// <summary>はなした所が、五徳からこれだけ以内（m。横）なら、五徳の上へ吸いよせて置く</summary>
+        const float BurnerSnapRadius = 0.07f;
+        /// <summary>ゆっくり下ろす速さ（m/秒）</summary>
+        const float LowerSpeed = 0.3f;
+
+        [Header("物理（はなしたとき）")]
+        [Tooltip("フライパンの重さ（kg）。柄の重さで、はしにのせると柄の方へかたむく")]
+        [SerializeField] float panMass = 0.8f;
+        [Tooltip("物理で動いたあと、五徳の上で、元の位置からこれだけ以内（m）に止まったら、元の位置にぴったりもどす")]
+        [SerializeField] float snapDistance = 0.025f;
+
+        Rigidbody body;
+        PanPlacement placement;
+        Vector3 restPosition;      // 五徳の上の位置（はじめの位置）
+        Quaternion restRotation;
+        HoldState holdState = HoldState.Resting;
+        Vector3 holdPosition;      // 手の位置（持っているとき）
+        Quaternion holdRotation;
+        Vector3 lastVelocity;
+        float lastShakeTime = -999;
+        float stillSeconds;
+
+        /// <summary>ピースを、フライパンの中の物から外す（マウスでつまみ上げたとき）</summary>
+        public void Forget(CookablePiece piece) => inPan.Remove(piece);
+
+        /// <summary>ピースを、フライパンの中の物にする（マウスでフライパンの上に放したとき）。焼ける・跳ねる</summary>
+        public void Adopt(CookablePiece piece)
+        {
+            if (piece != null && !inPan.Contains(piece)) inPan.Add(piece);
+        }
+
+        /// <summary>その位置が、フライパンの上（ふちの内側の真上）か</summary>
+        public bool IsOverPan(Vector3 world)
+        {
+            Vector3 local = transform.InverseTransformPoint(world);
+            return local.y > -0.01f && new Vector2(local.x, local.z).magnitude < KitchenLayout.PanInnerRadius / 1000f;
+        }
+
+        /// <summary>中のピースが跳ねるほど振った（強さ 0〜1）。StoveItemsView の野菜も跳ねる</summary>
+        public event System.Action<float> Shaken;
+
+        /// <summary>持っているか</summary>
+        public bool IsHeld => holdState == HoldState.Held;
+
+        /// <summary>五徳の上に、元の位置で置いてあるか（持っていない・落ちている途中でもない）</summary>
+        public bool IsResting => holdState == HoldState.Resting;
+
+        /// <summary>五徳の上の位置（底の真ん中）</summary>
+        public Vector3 RestPosition => restPosition;
+
+        /// <summary>五徳の上の向き</summary>
+        public Quaternion RestRotation => restRotation;
+
+        /// <summary>
+        /// フライパンを持つ・動かす。position は底の真ん中の位置、rotation は向き（傾き）。
+        /// 毎フレーム呼んでよい。フライパンは、そこへなめらかに（速すぎないように）追いかける。
+        /// 下に物があるときは、それより上を通す（めりこまないように）
+        /// </summary>
+        public void Hold(Vector3 position, Quaternion rotation)
+        {
+            if (holdState != HoldState.Held)
+            {
+                body.isKinematic = true;
+                body.useGravity = false;
+                lastVelocity = Vector3.zero;
+            }
+            holdState = HoldState.Held;
+            position.y = Mathf.Max(position.y, placement.FootprintTop(position, rotation) + 0.01f);
+            holdPosition = position;
+            holdRotation = rotation;
+        }
+
+        /// <summary>手をはなす。コンロの近くなら五徳の上へ置く。ほかの所なら、まっすぐにしてゆっくり下ろし、ふれたら物理にまかせる</summary>
+        public void Release()
+        {
+            if (holdState != HoldState.Held) return;
+            lastVelocity = Vector3.zero;
+            Vector3 here = body.position;
+            var flat = new Vector2(here.x - restPosition.x, here.z - restPosition.z);
+            holdState = flat.magnitude < BurnerSnapRadius ? HoldState.Placing : HoldState.Lowering;
+        }
+
+        /// <summary>物理にまかせる（重力で落ちる・ぶつかる）。勢いは 0 から</summary>
+        void LetGo()
+        {
+            holdState = HoldState.Free;
+            stillSeconds = 0;
+            body.isKinematic = false;
+            body.useGravity = true;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.WakeUp();
+        }
+
+        /// <summary>すぐに五徳の上にもどす（reset・台から落ちたとき）</summary>
+        void PutBackNow()
+        {
+            if (holdState == HoldState.Resting && body.position == restPosition) return;
+            holdState = HoldState.Resting;
+            if (!body.isKinematic)
+            {
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+            }
+            body.isKinematic = true;
+            body.useGravity = false;
+            body.position = restPosition;
+            body.rotation = restRotation;
+            transform.SetPositionAndRotation(restPosition, restRotation);
+            lastVelocity = Vector3.zero;
+        }
+
+        void FixedUpdate()
+        {
+            if (holdState == HoldState.Held) MoveHeld();
+            else if (holdState == HoldState.Placing) PlaceOnBurner();
+            else if (holdState == HoldState.Lowering) LowerDown();
+            else if (holdState == HoldState.Free) WatchFree();
+        }
+
+        /// <summary>五徳の上の元の位置へ、すっと置く（横に動かしてから、まっすぐ下ろす。五徳の爪にめりこまないように）</summary>
+        void PlaceOnBurner()
+        {
+            float dt = Time.fixedDeltaTime;
+            Vector3 current = body.position;
+            var flat = new Vector2(current.x - restPosition.x, current.z - restPosition.z);
+            Vector3 aim = flat.magnitude > 0.002f
+                ? new Vector3(restPosition.x, Mathf.Max(current.y, restPosition.y + 0.015f), restPosition.z)
+                : restPosition;
+            float k = 1 - Mathf.Exp(-dt / 0.03f);
+            Vector3 next = Vector3.MoveTowards(current, Vector3.Lerp(current, aim, k), 0.6f * dt);
+            if (Vector3.Distance(next, aim) < 0.0003f) next = aim;
+            Quaternion nextRotation = Quaternion.RotateTowards(body.rotation, restRotation, 240f * dt);
+            body.MovePosition(next);
+            body.MoveRotation(nextRotation);
+            WakePieces();
+            if (next == restPosition && Quaternion.Angle(nextRotation, restRotation) < 0.3f)
+            {
+                holdState = HoldState.Resting;
+                body.MovePosition(restPosition);
+                body.MoveRotation(restRotation);
+            }
+        }
+
+        /// <summary>
+        /// まっすぐにもどしてから、ゆっくり下ろす。下の物（当たり判定のある物）にふれたら、そこから物理にまかせる。
+        /// ふれた所で手をはなすので、ささえが足りなければ（はしにかかっている・皿にのりかけている）、そこからかたむく・落ちる
+        /// </summary>
+        void LowerDown()
+        {
+            float dt = Time.fixedDeltaTime;
+            WakePieces();
+            float angle = Quaternion.Angle(body.rotation, restRotation);
+            if (angle > 0.5f)
+            {
+                body.MoveRotation(Quaternion.RotateTowards(body.rotation, restRotation, 240f * dt)); // まず、まっすぐに
+                return;
+            }
+            float step = LowerSpeed * dt;
+            if (body.SweepTest(Vector3.down, out RaycastHit hit, step + 0.002f, QueryTriggerInteraction.Ignore))
+            {
+                Vector3 touching = body.position + Vector3.down * Mathf.Max(0, hit.distance - 0.0005f);
+                body.position = touching;
+                transform.position = touching;
+                LetGo();
+                return;
+            }
+            body.MovePosition(body.position + Vector3.down * step);
+            if (body.position.y < restPosition.y - 0.6f) PutBackNow(); // 下に何もなかった
+        }
+
+        /// <summary>持っているフライパンを、手の位置へ動かす。すばやく振ったら、中のピースを跳ねさせる</summary>
+        void MoveHeld()
+        {
+            float dt = Time.fixedDeltaTime;
+            // 手の位置へ、なめらかに。速すぎないように（中のピースが、うすい底をぬけないように）
+            float k = 1 - Mathf.Exp(-dt / Mathf.Max(holdFollowSeconds / 3, 1e-4f));
+            Vector3 current = body.position;
+            Vector3 wanted = Vector3.Lerp(current, holdPosition, k);
+            Vector3 next = Vector3.MoveTowards(current, wanted, holdMaxSpeed * dt);
+            Quaternion nextRotation = Quaternion.RotateTowards(body.rotation, Quaternion.Slerp(body.rotation, holdRotation, k), 360f * dt);
+            body.MovePosition(next);
+            body.MoveRotation(nextRotation);
+            WakePieces();
+
+            // すばやく横にゆさぶったら、中のピースを跳ねさせる（チャーハンをあおるように）
+            Vector3 velocity = (next - current) / dt;
+            Vector3 acceleration = (velocity - lastVelocity) / dt;
+            lastVelocity = velocity;
+            float sideways = new Vector2(acceleration.x, acceleration.z).magnitude;
+            if (sideways > shakeAcceleration && Time.time - lastShakeTime > shakeCooldown)
+            {
+                lastShakeTime = Time.time;
+                Toss(Mathf.Clamp01(sideways / (shakeAcceleration * 3)), velocity);
+            }
+        }
+
+        /// <summary>はなしたあと：台から落ちたら元にもどす。五徳の上に、ほぼまっすぐ止まったら、元の位置にぴったりもどす</summary>
+        void WatchFree()
+        {
+            WakePieces();
+            if (body.position.y < restPosition.y - 0.6f)
+            {
+                PutBackNow(); // 台から落ちて、床の下まで行った
+                return;
+            }
+            bool still = body.linearVelocity.magnitude < 0.01f && body.angularVelocity.magnitude < 0.2f;
+            stillSeconds = still ? stillSeconds + Time.fixedDeltaTime : 0;
+            if (stillSeconds < 0.3f) return;
+            bool onBurner = Vector3.Distance(body.position, restPosition) < snapDistance
+                            && Quaternion.Angle(body.rotation, restRotation) < 8f;
+            if (onBurner) PutBackNow();
+        }
+
+        /// <summary>フライパンが動いているあいだは、中のピースを起こしておく（ねむっていると、いっしょに動かない）</summary>
+        void WakePieces()
+        {
+            foreach (var piece in inPan)
+            {
+                var pieceBody = piece != null ? piece.GetComponent<Rigidbody>() : null;
+                if (pieceBody != null && !pieceBody.isKinematic) pieceBody.WakeUp();
+            }
+        }
+
+        /// <summary>中のピースを、上へ跳ねさせる（strength 0〜1）。フライパンの動きの向きにも、少し飛ばす</summary>
+        void Toss(float strength, Vector3 panVelocity)
+        {
+            foreach (var piece in inPan)
+            {
+                var pieceBody = piece != null ? piece.GetComponent<Rigidbody>() : null;
+                if (pieceBody == null || pieceBody.isKinematic || Flight.IsFlying(piece.gameObject)) continue;
+                pieceBody.WakeUp();
+                pieceBody.linearVelocity += transform.up * Random.Range(0.45f, 0.75f) * (0.6f + 0.6f * strength)
+                    + new Vector3(panVelocity.x, 0, panVelocity.z) * 0.2f;
+                pieceBody.angularVelocity += Random.insideUnitSphere * 6f;
+            }
+            if (Heat > 0.3f) steam.Emit(Mathf.RoundToInt(3 + Heat * 2));
+            Shaken?.Invoke(strength);
+        }
+
+        /// <summary>五徳からはなれるほど、熱がとどかない（1 → 0）</summary>
+        float HeatReachFactor()
+        {
+            if (holdState == HoldState.Resting) return 1;
+            float away = Vector3.Distance(transform.position, restPosition);
+            return 1 - Mathf.Clamp01((away - 0.005f) / Mathf.Max(heatReach, 1e-4f));
+        }
+
+        /// <summary>
+        /// フライパンの当たり判定を、重さを付けて動かせる形（凸の形の組み合わせ）に作りかえる。
+        /// GLB の形どおりの当たり判定（凹んだ形）は、重力で落ちる物には使えないので止める。
+        ///   底：厚さ 3.5 mm の円板（上の面が、ピースののる面）／かべ：外へかたむいた板 20 枚／柄：細長い箱
+        /// </summary>
+        void BuildPhysicsShape()
+        {
+            foreach (var meshCollider in GetComponentsInChildren<MeshCollider>()) meshCollider.enabled = false;
+
+            var root = new GameObject("PanPhysics").transform;
+            root.SetParent(transform, false);
+
+            // 底（凸の円板）
+            var bottom = new GameObject("Bottom");
+            bottom.transform.SetParent(root, false);
+            bottom.AddComponent<MeshCollider>().sharedMesh = DiscMesh(0.065f, 0.072f, PanFloorHeight, 24);
+            bottom.GetComponent<MeshCollider>().convex = true;
+
+            // かべ：底のはし（半径 70 mm・高さ 2 mm）から、ふち（半径 90 mm・高さ 34.5 mm）まで
+            const int walls = 20;
+            var from = new Vector2(0.070f, 0.002f);
+            var to = new Vector2(KitchenLayout.PanRadius / 1000f, 0.0345f);
+            Vector2 middle = (from + to) / 2;
+            float length = Vector2.Distance(from, to) + 0.004f;
+            float tilt = Mathf.Atan2(to.x - from.x, to.y - from.y) * Mathf.Rad2Deg; // 真上から外へ
+            float width = 2 * Mathf.PI * middle.x / walls + 0.004f;
+            const float thickness = 0.003f;
+            for (int i = 0; i < walls; i++)
+            {
+                float angle = 360f * i / walls;
+                var wall = new GameObject($"Wall {i + 1}");
+                wall.transform.SetParent(root, false);
+                Quaternion around = Quaternion.Euler(0, -angle, 0);
+                Vector3 outward = around * Vector3.right;
+                wall.transform.localRotation = around * Quaternion.Euler(0, 0, -tilt);
+                wall.transform.localPosition = outward * (middle.x - thickness / 2) + Vector3.up * middle.y;
+                wall.AddComponent<BoxCollider>().size = new Vector3(thickness, length, width);
+            }
+
+            // 柄
+            if (placement.HandleReach > KitchenLayout.PanRadius / 1000f)
+            {
+                float start = KitchenLayout.PanRadius / 1000f - 0.005f;
+                float handleLength = placement.HandleReach - start;
+                float height = placement.HandleTop - placement.HandleBottom;
+                var handle = new GameObject("Handle");
+                handle.transform.SetParent(root, false);
+                handle.transform.localRotation = Quaternion.LookRotation(placement.HandleDirection, Vector3.up);
+                handle.transform.localPosition = placement.HandleDirection * (start + handleLength / 2)
+                                                 + Vector3.up * (placement.HandleBottom + height / 2);
+                handle.AddComponent<BoxCollider>().size = new Vector3(0.022f, height, handleLength);
+            }
+
+            body.mass = panMass;
+            body.angularDamping = 0.3f;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+        }
+
+        /// <summary>
+        /// 凸の円板の形（下の面の半径 bottomRadius・上の面の半径 topRadius・厚さ height。原点は下の面の真ん中）
+        /// </summary>
+        static Mesh DiscMesh(float bottomRadius, float topRadius, float height, int segments)
+        {
+            var vertices = new Vector3[segments * 2];
+            for (int i = 0; i < segments; i++)
+            {
+                float a = 2 * Mathf.PI * i / segments;
+                var direction = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                vertices[i] = direction * bottomRadius;
+                vertices[segments + i] = direction * topRadius + Vector3.up * height;
+            }
+            var triangles = new System.Collections.Generic.List<int>();
+            for (int i = 1; i < segments - 1; i++)
+            {
+                triangles.AddRange(new[] { 0, i + 1, i });                               // 下の面
+                triangles.AddRange(new[] { segments, segments + i, segments + i + 1 });  // 上の面
+            }
+            for (int i = 0; i < segments; i++)
+            {
+                int a = i, b = (i + 1) % segments;
+                triangles.AddRange(new[] { a, b, segments + a, b, segments + b, segments + a }); // 横
+            }
+            var mesh = new Mesh { name = "PanBottomCollider", vertices = vertices, triangles = triangles.ToArray() };
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // ---------------- 小さな計算 ----------------

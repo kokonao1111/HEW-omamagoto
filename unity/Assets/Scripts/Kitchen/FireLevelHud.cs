@@ -10,6 +10,9 @@ namespace Omamagoto.Kitchen
     /// - 火を消したときは「火を消した」を少し出してから、うすくして消す
     ///
     /// 表示（Canvas）は再生したときにコードで作る。このコンポーネントは GasBurnerView と同じ物に付ける。
+    ///
+    /// 2026-12-07：ユーザー「この表示いらない」→ ふだんは出さない（ShowOnScreen = false）。
+    /// 古いシーンにこの部品が残っていても、画面には出ない。戻すときは ShowOnScreen を true にする
     /// </summary>
     public class FireLevelHud : MonoBehaviour
     {
@@ -22,6 +25,9 @@ namespace Omamagoto.Kitchen
         [SerializeField] float popSeconds = 0.35f;
         [Tooltip("「火を消した」を出しておく時間（秒）。そのあと、うすくして消す")]
         [SerializeField] float offMessageSeconds = 1.5f;
+
+        /// <summary>画面に出すか。12-07 から出さない（テストでは true にして確かめる）</summary>
+        public static bool ShowOnScreen = false;
 
         /// <summary>火の強さ 0〜3 ごとの文字</summary>
         public static readonly string[] Names = { "火を消した", "弱火", "中火", "強火" };
@@ -84,7 +90,7 @@ namespace Omamagoto.Kitchen
             float fade = Mathf.Exp(-secondsSinceChange / (popSeconds / 3));
             panel.localScale = Vector3.one * (1 + (popScale - 1) * fade);
 
-            group.alpha = TargetAlpha();
+            group.alpha = ShowOnScreen ? TargetAlpha() : 0;
         }
 
         /// <summary>火がついている間は出しておく。消したあとは少し出して、うすくして消す</summary>

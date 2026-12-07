@@ -96,10 +96,11 @@ namespace Omamagoto.Editor
             SetFields(view,
                 ("router", router),
                 ("flameMaterial", KitchenMaterials.GasFlame),
+                ("coreMaterial", KitchenMaterials.GasFlameCore),
                 ("knob", stove.Knob));
 
-            // 火の強さの表示（弱火・中火・強火）と、火の音
-            SetFields(stove.Burner.gameObject.AddComponent<FireLevelHud>(), ("burner", view));
+            // 火の音。火の強さの文字の表示（FireLevelHud「弱火・中火・強火」）は、2026-12-07 にユーザー「この表記いらない」で付けないことにした
+            // （部品は残してある。戻すなら、ここで AddComponent<FireLevelHud>() して burner を入れる）
             SetFields(stove.Burner.gameObject.AddComponent<FireSound>(), ("burner", view));
             return view;
         }
