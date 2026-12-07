@@ -162,7 +162,7 @@ namespace Omamagoto.Kitchen
             if (cookable != null) inPan.Remove(cookable);
             Vector3 spot = slot >= 0
                 ? PlateSlot(slot)
-                : RandomSpot(KitchenLayout.PlateCenter + Vector3.up * PlateFloorHeight, plateSpotRadius);
+                : RandomSpot(PlateCenter + Vector3.up * PlateFloorHeight, plateSpotRadius);
             // 皿が遠いほど、ゆっくり高く飛ばす（2026-11-24 に実物の台に合わせて、皿がフライパンから約 65 cm はなれた）。
             // 最後はゆっくり真上から下ろす（softLanding）。速いまま着くと、先にのっているピースを押しのけてしまう
             float distance = Vector3.Distance(piece.transform.position, spot);
@@ -195,7 +195,7 @@ namespace Omamagoto.Kitchen
             float angle = index * GoldenAngle + layer * 0.5f; // 上の段は、少し回して下の段のすき間にのせる
             Vector3 offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
             float height = PlateFloorHeight + layer * PlateLayerHeight + PlateDropHeight;
-            return KitchenLayout.PlateCenter + offset + Vector3.up * height;
+            return PlateCenter + offset + Vector3.up * height;
         }
 
         /// <summary>
@@ -228,6 +228,7 @@ namespace Omamagoto.Kitchen
         {
             PutBackNow();
             inPan.Clear();
+            spilled.Clear();
             onPlate.Clear();
             Heat = 0;
             steam.Clear();
@@ -268,21 +269,38 @@ namespace Omamagoto.Kitchen
         }
 
         /// <summary>
-        /// フライパンの底をぬけて下に落ちたピースを、フライパンの中へもどす（2026-12-07。念のための安全策）。
-        /// 跳ねたときなどに、うすい底の当たり判定をぬけることがあるので
+        /// フライパンの中のピースを見る（フライパンの向きで。持ち上げて傾けていても使える）：
+        ///   - ふちを越えて外へこぼれた → フライパンの中の物から外す（焼けなくなる）。本物どおり、台や皿の上に落ちる
+        ///     （2026-12-07 ユーザー「いくら振っても落ちない」。前は、こぼれても中へもどしていた）
+        ///   - ふちの内側なのに、底の下にいる → うすい底の当たり判定をぬけた（物理のまちがい）ので、中へもどす
+        ///   - 台の下まで落ちた → 台の上にもどす
         /// </summary>
         void PickUpFallen()
         {
-            // フライパンの向きで見る（持ち上げて傾けていても、底の下・ふちの外に出たら「落ちた」とする）。
-            // 傾けすぎても、中のピースは落とさない（12-07 ユーザーが決めた）
             float rimRadius = KitchenLayout.PanRadius / 1000f + FallenDepth;
-            foreach (var piece in inPan)
+            // こぼれたピースが、またフライパンの中にもどったら、中の物にもどす（焼ける）
+            for (int i = spilled.Count - 1; i >= 0; i--)
             {
+                var piece = spilled[i];
+                if (piece == null) { spilled.RemoveAt(i); continue; }
+                if (!IsInside(piece.transform.position, rimRadius) || Flight.IsFlying(piece.gameObject)) continue;
+                spilled.RemoveAt(i);
+                if (!inPan.Contains(piece)) inPan.Add(piece);
+            }
+            for (int i = inPan.Count - 1; i >= 0; i--)
+            {
+                var piece = inPan[i];
                 var pieceBody = piece.GetComponent<Rigidbody>();
                 if (pieceBody == null || pieceBody.isKinematic || Flight.IsFlying(piece.gameObject)) continue;
                 Vector3 local = transform.InverseTransformPoint(piece.transform.position);
                 Vector2 flat = new Vector2(local.x, local.z);
-                if (local.y > -FallenDepth && flat.magnitude < rimRadius) continue;
+                if (flat.magnitude >= rimRadius || local.y > InsideHeight)
+                {
+                    inPan.RemoveAt(i); // こぼれた（跳ねて高く上がっているときも、いったん外す。落ちてきたら、もどす）
+                    if (!spilled.Contains(piece)) spilled.Add(piece);
+                    continue;
+                }
+                if (local.y > -FallenDepth) continue;
                 Vector2 offset = Vector2.ClampMagnitude(flat, panSpotRadius);
                 pieceBody.linearVelocity = Vector3.zero;
                 pieceBody.angularVelocity = Vector3.zero;
@@ -291,6 +309,33 @@ namespace Omamagoto.Kitchen
                 pieceBody.position = back;
                 piece.transform.position = back;
             }
+        }
+
+        /// <summary>フライパンの中（ふちの内側で、底からふちの少し上まで）とみなす高さ（m。フライパンの向きで）</summary>
+        const float InsideHeight = 0.045f;
+
+        /// <summary>こぼれたピース（またフライパンにもどったら、中の物にもどす）</summary>
+        readonly List<CookablePiece> spilled = new List<CookablePiece>();
+
+        /// <summary>その位置が、フライパンの中か（傾けていても、フライパンの向きで見る）</summary>
+        bool IsInside(Vector3 world, float rimRadius)
+        {
+            Vector3 local = transform.InverseTransformPoint(world);
+            return new Vector2(local.x, local.z).magnitude < rimRadius && local.y > -FallenDepth && local.y < InsideHeight;
+        }
+
+        /// <summary>フライパンの中の物でなくなったピースも、台の下まで落ちたら、台の上にもどす</summary>
+        public static void CatchBelowTable(Rigidbody body)
+        {
+            if (body == null || body.isKinematic || body.position.y > -0.3f) return;
+            Vector3 p = body.position;
+            p.x = Mathf.Clamp(p.x, 0.05f, KitchenLayout.Width / 1000f - 0.05f);
+            p.z = Mathf.Clamp(p.z, 0.05f, KitchenLayout.Depth / 1000f - 0.05f);
+            p.y = 0.05f;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.position = p;
+            body.transform.position = p;
         }
 
         /// <summary>物の原点から、物のいちばん下（当たり判定の下のはし）までの高さ（m）。当たり判定がなければ 0</summary>
@@ -339,7 +384,11 @@ namespace Omamagoto.Kitchen
         float stillSeconds;
 
         /// <summary>ピースを、フライパンの中の物から外す（マウスでつまみ上げたとき）</summary>
-        public void Forget(CookablePiece piece) => inPan.Remove(piece);
+        public void Forget(CookablePiece piece)
+        {
+            inPan.Remove(piece);
+            spilled.Remove(piece);
+        }
 
         /// <summary>ピースを、フライパンの中の物にする（マウスでフライパンの上に放したとき）。焼ける・跳ねる</summary>
         public void Adopt(CookablePiece piece)
@@ -352,6 +401,26 @@ namespace Omamagoto.Kitchen
         {
             Vector3 local = transform.InverseTransformPoint(world);
             return local.y > -0.01f && new Vector2(local.x, local.z).magnitude < KitchenLayout.PanInnerRadius / 1000f;
+        }
+
+        Transform plate;
+        bool plateSearched;
+
+        /// <summary>
+        /// 皿の真ん中（台の上の面）。皿をマウスで動かしたら、動かした先（2026-12-07）。皿がなければ、決まった位置
+        /// </summary>
+        public Vector3 PlateCenter
+        {
+            get
+            {
+                if (!plateSearched)
+                {
+                    plateSearched = true;
+                    var found = GameObject.Find("Plate");
+                    if (found != null) plate = found.transform;
+                }
+                return plate != null ? plate.position : KitchenLayout.PlateCenter;
+            }
         }
 
         /// <summary>中のピースが跳ねるほど振った（強さ 0〜1）。StoveItemsView の野菜も跳ねる</summary>
@@ -548,8 +617,8 @@ namespace Omamagoto.Kitchen
                 var pieceBody = piece != null ? piece.GetComponent<Rigidbody>() : null;
                 if (pieceBody == null || pieceBody.isKinematic || Flight.IsFlying(piece.gameObject)) continue;
                 pieceBody.WakeUp();
-                pieceBody.linearVelocity += transform.up * Random.Range(0.45f, 0.75f) * (0.6f + 0.6f * strength)
-                    + new Vector3(panVelocity.x, 0, panVelocity.z) * 0.2f;
+                pieceBody.linearVelocity += transform.up * Random.Range(0.45f, 0.8f) * (0.6f + 0.8f * strength)
+                    + new Vector3(panVelocity.x, 0, panVelocity.z) * 0.35f; // 強く振ると、ふちを越えてこぼれる
                 pieceBody.angularVelocity += Random.insideUnitSphere * 6f;
             }
             if (Heat > 0.3f) steam.Emit(Mathf.RoundToInt(3 + Heat * 2));

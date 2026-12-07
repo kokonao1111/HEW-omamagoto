@@ -35,6 +35,9 @@ namespace Omamagoto.Kitchen
         public float HandleBottom => handleBottom;
         public float HandleTop => handleTop;
         readonly List<Renderer> shakers = new List<Renderer>();
+        // 電子レンジ・皿を、マウスのテストで動かしたときの、はじめの位置（動いた分だけ、寸法の位置をずらす。2026-12-07）
+        readonly Transform microwave, plate;
+        readonly Vector3 microwaveStart, plateStart;
 
         /// <summary>pan：五徳の上に置いてあるフライパン（底の真ん中が原点）</summary>
         public PanPlacement(Transform pan)
@@ -74,6 +77,18 @@ namespace Omamagoto.Kitchen
 
             foreach (var shaker in Object.FindObjectsByType<ShakerView>(FindObjectsSortMode.None))
                 shakers.AddRange(shaker.GetComponentsInChildren<Renderer>());
+            var microwaveObject = GameObject.Find("Microwave");
+            if (microwaveObject != null)
+            {
+                microwave = microwaveObject.transform;
+                microwaveStart = microwave.position;
+            }
+            var plateObject = GameObject.Find("Plate");
+            if (plateObject != null)
+            {
+                plate = plateObject.transform;
+                plateStart = plate.position;
+            }
         }
 
         /// <summary>
@@ -105,10 +120,14 @@ namespace Omamagoto.Kitchen
             // まな板・電子レンジ・皿
             if (CircleHitsRect(x, y, r, KitchenLayout.BoardX, KitchenLayout.BoardY, KitchenLayout.BoardWidth, KitchenLayout.BoardDepth))
                 top = Mathf.Max(top, KitchenLayout.BoardThickness);
-            if (CircleHitsRect(x, y, r, KitchenLayout.MicrowaveX, KitchenLayout.MicrowaveY, KitchenLayout.MicrowaveWidth, KitchenLayout.MicrowaveDepth))
+            Vector3 microwaveMoved = microwave != null ? (microwave.position - microwaveStart) * 1000 : Vector3.zero;
+            if (CircleHitsRect(x, y, r, KitchenLayout.MicrowaveX + microwaveMoved.x, KitchenLayout.MicrowaveY + microwaveMoved.z,
+                    KitchenLayout.MicrowaveWidth, KitchenLayout.MicrowaveDepth))
                 top = Mathf.Max(top, KitchenLayout.MicrowaveHeight);
-            Vector2 plate = new Vector2(KitchenLayout.PlateX + KitchenLayout.PlateWidth / 2, KitchenLayout.PlateY + KitchenLayout.PlateDepth / 2);
-            if (Vector2.Distance(new Vector2(x, y), plate) < r + PlateRadiusMm) top = Mathf.Max(top, PlateTopMm);
+            Vector3 plateMoved = plate != null ? (plate.position - plateStart) * 1000 : Vector3.zero;
+            Vector2 plateCenter = new Vector2(KitchenLayout.PlateX + KitchenLayout.PlateWidth / 2 + plateMoved.x,
+                KitchenLayout.PlateY + KitchenLayout.PlateDepth / 2 + plateMoved.z);
+            if (Vector2.Distance(new Vector2(x, y), plateCenter) < r + PlateRadiusMm) top = Mathf.Max(top, PlateTopMm);
             top /= 1000f;
 
             // 塩・こしょうの入れ物（振るときに動くので、今の形を囲む箱で見る）

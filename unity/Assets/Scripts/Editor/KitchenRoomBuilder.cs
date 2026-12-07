@@ -36,7 +36,7 @@ namespace Omamagoto.Editor
             float top = -CounterThickness;
             float height = top - bottom;
             RoundedBox(parent, "Cabinet", new Vector3(left + counterWidth / 2, d / 2 + 10, bottom + height / 2), new Vector3(counterWidth - 4, d - 20, height), 0,
-                KitchenMaterials.CabinetWhite);
+                KitchenMaterials.CabinetWhite, collider: true); // 台の前から落ちた物が当たる（12-07）
 
             const int drawerCount = 4;
             const float gap = 4;
@@ -58,10 +58,11 @@ namespace Omamagoto.Editor
         {
             float tileHeight = KitchenLayout.BackHeight;
             float wallWidth = w + WallExtension * 2;
+            // 当たり判定あり（2026-12-07 ユーザー「壁にも当たり判定ほしい」。こぼれた野菜・はなしたフライパンが、壁をすりぬけない）
             RoundedBox(parent, "WallTiles", new Vector3(w / 2, d + 8, tileHeight / 2), new Vector3(wallWidth, 16, tileHeight), 0,
-                KitchenMaterials.WallTiles);
+                KitchenMaterials.WallTiles, collider: true);
             RoundedBox(parent, "WallPaint", new Vector3(w / 2, d + 10, tileHeight + (WallHeight - tileHeight) / 2),
-                new Vector3(wallWidth, 20, WallHeight - tileHeight), 0, KitchenMaterials.WallPaint);
+                new Vector3(wallWidth, 20, WallHeight - tileHeight), 0, KitchenMaterials.WallPaint, collider: true);
         }
     }
 }

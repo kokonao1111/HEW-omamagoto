@@ -59,12 +59,58 @@ namespace Omamagoto.Editor
             return hinge;
         }
 
-        /// <summary>扉の奥の、庫内の入り口（扉を開けたときに見える、暗い四角）</summary>
+        // 庫内（扉の奥の空洞）の大きさ（mm。電子レンジの左手前の下から）。2026-12-07 ユーザー「電子レンジの中身もちゃんと作って」
+        const float CavityLeft = 16, CavityRight = W - 54, CavityBottom = 62, CavityTop = 214, CavityBack = KitchenLayout.MicrowaveDepth - 20;
+
+        /// <summary>
+        /// 庫内：明るい灰色の床・かべ・天井・奥、ガラスのターンテーブルと回転リング、右のかべのマイカ板（電波の出口のふた）、庫内灯。
+        /// 前は、扉の奥にうす板を 1 枚貼って庫内に見せていただけで、扉を開けても中がなかった。
+        /// 庫内灯は、扉を開けると点く（MicrowaveDoorView）。当たり判定は、再生したときに KitchenPhysics が付ける（物を入れられる）
+        /// </summary>
         static void BuildInterior(Transform microwave)
         {
-            const float left = 16, right = W - 54, bottom = 62, top = 214;
-            RoundedBox(microwave, "Interior", P((left + right) / 2, -0.2f, (bottom + top) / 2), new Vector3(right - left, 0.4f, top - bottom), 3,
-                KitchenMaterials.MicrowaveCavity);
+            float cx = (CavityLeft + CavityRight) / 2, cz = (CavityBottom + CavityTop) / 2;
+            float width = CavityRight - CavityLeft, height = CavityTop - CavityBottom, depth = CavityBack;
+            const float liner = 1f; // 庫内の板の厚さ
+            var cavity = KitchenMaterials.MicrowaveInterior; // 光が当たる材質（前の MicrowaveCavity は光の計算をしないので、平らな灰色に見えた）
+            RoundedBox(microwave, "CavityFloor", P(cx, depth / 2, CavityBottom + liner / 2), new Vector3(width, depth, liner), 0.3f, cavity);
+            RoundedBox(microwave, "CavityCeiling", P(cx, depth / 2, CavityTop - liner / 2), new Vector3(width, depth, liner), 0.3f, cavity);
+            RoundedBox(microwave, "CavityLeftWall", P(CavityLeft + liner / 2, depth / 2, cz), new Vector3(liner, depth, height), 0.3f, cavity);
+            RoundedBox(microwave, "CavityRightWall", P(CavityRight - liner / 2, depth / 2, cz), new Vector3(liner, depth, height), 0.3f, cavity);
+            RoundedBox(microwave, "CavityBackWall", P(cx, CavityBack - liner / 2, cz), new Vector3(width, liner, height), 0.3f, cavity);
+
+            // 右のかべのマイカ板（うすい茶色の四角）
+            RoundedBox(microwave, "MicaCover", P(CavityRight - liner - 0.4f, 70, CavityTop - 45), new Vector3(0.8f, 46, 40), 2f,
+                KitchenMaterials.IgniterCeramic);
+
+            // ターンテーブル：真ん中の回す軸・回転リング（コロ）・ガラスの皿（ふちが少し上がる）
+            float tableX = cx, tableY = depth / 2 + 4, floor = CavityBottom + liner;
+            Lathe(microwave, "TurntableCoupler", new[] { Part(Mm(7, 0), Mm(7, 6)), Part(Mm(7, 6), Mm(0, 6)) },
+                P(tableX, tableY, floor), KitchenMaterials.BlackResin, meshName: "MicrowaveCoupler");
+            Lathe(microwave, "TurntableRoller", new[]
+            {
+                Part(Mm(36, 0), Mm(38, 0), Mm(38, 5)),
+                Part(Mm(38, 5), Mm(36, 5), Mm(36, 0)),
+            }, P(tableX, tableY, floor), KitchenMaterials.BlackResin, meshName: "MicrowaveRoller");
+            float plateRadius = Mathf.Min(width, depth) / 2 - 6;
+            Lathe(microwave, "TurntableGlass", new[]
+            {
+                Part(Mm(0, 0), Mm(plateRadius - 8, 0)),                                             // 裏
+                Part(Mm(plateRadius - 8, 0), Mm(plateRadius - 2, 2), Mm(plateRadius, 6)),           // ふちの裏
+                Part(Mm(plateRadius, 6), Mm(plateRadius - 2.5f, 6.5f)),                             // ふち
+                Part(Mm(plateRadius - 2.5f, 6.5f), Mm(plateRadius - 9, 3), Mm(0, 3)),               // のせる面
+            }, P(tableX, tableY, floor + 5), KitchenMaterials.Glass, meshName: "MicrowaveTurntable");
+
+            // 庫内灯（あたたかい色。はじめは消えている。扉を開けると点く）
+            var lamp = new GameObject("CavityLight");
+            lamp.transform.SetParent(microwave, false);
+            lamp.transform.position = KitchenLayout.ToWorld(P(cx, depth * 0.45f, CavityTop - 12).x, P(cx, depth * 0.45f, CavityTop - 12).y, CavityTop - 12);
+            var light = lamp.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.86f, 0.62f);
+            light.range = 0.22f;
+            light.intensity = 0;
+            light.shadows = LightShadows.None;
         }
 
         /// <summary>電子レンジの中の位置（mm）→ 現実の座標（mm）</summary>
@@ -84,9 +130,23 @@ namespace Omamagoto.Editor
                 }
             }
 
-            float bodyHeight = h - FootHeight;
-            RoundedBox(microwave, "MicrowaveBody", P(w / 2, d / 2, FootHeight + bodyHeight / 2), new Vector3(w, d, bodyHeight), 9,
-                KitchenMaterials.ApplianceWhite);
+            // 本体：中に庫内の空洞があるように、部品に分けて作る（12-07。前は中まで詰まった 1 つの箱だった）。
+            // 横の面は左右の部品 1 つずつ（外の角は丸く）、上・下・奥は、そのあいだをふさぐ。つなぎ目は、ほとんど見えない細さ
+            float bodyHeight = h - FootHeight, bodyZ = FootHeight + bodyHeight / 2;
+            RoundedBox(microwave, "MicrowaveBody", P(CavityLeft / 2, d / 2, bodyZ), new Vector3(CavityLeft, d, bodyHeight), 6,
+                KitchenMaterials.ApplianceWhite);                                                                           // 左のかべ
+            float rightWidth = w - CavityRight;
+            RoundedBox(microwave, "MicrowaveBodyRight", P(CavityRight + rightWidth / 2, d / 2, bodyZ), new Vector3(rightWidth, d, bodyHeight), 9,
+                KitchenMaterials.ApplianceWhite);                                                                           // 右（操作パネルの奥）
+            // 上・下・奥の部品は、左右の部品の丸めた角の所まで重ねる（つなぎ目に、くぼみができないように）
+            float innerLeft = CavityLeft - 6, innerRight = CavityRight + 9;
+            float innerX = (innerLeft + innerRight) / 2, innerWidth = innerRight - innerLeft;
+            RoundedBox(microwave, "MicrowaveBodyTop", P(innerX, d / 2 + 0.05f, (CavityTop + h) / 2 - 0.05f), new Vector3(innerWidth, d - 0.1f, h - CavityTop - 0.1f), 0.3f,
+                KitchenMaterials.ApplianceWhite);                                                                           // 天板
+            RoundedBox(microwave, "MicrowaveBodyBottom", P(innerX, d / 2 + 0.05f, (FootHeight + CavityBottom) / 2), new Vector3(innerWidth, d - 0.1f, CavityBottom - FootHeight), 0.3f,
+                KitchenMaterials.ApplianceWhite);                                                                           // 底（前に操作パネル）
+            RoundedBox(microwave, "MicrowaveBodyBack", P(innerX, (CavityBack + d) / 2, (CavityBottom + CavityTop) / 2), new Vector3(innerWidth, d - CavityBack, CavityTop - CavityBottom + 2), 0.3f,
+                KitchenMaterials.ApplianceWhite);                                                                           // 奥
 
             // 前の枠と、上と横をおおうカバーの継ぎ目（細い溝）。前から 14 mm の所を 1 周
             Vector2[] outline = SweepMesh.RoundedRect(w + 0.6f, bodyHeight + 0.6f, 9.2f, 6);
@@ -121,11 +181,9 @@ namespace Omamagoto.Editor
             Frame("DoorFrameLeft", DoorLeft, WindowLeft, WindowBottom, WindowTop);
             Frame("DoorFrameRight", WindowRight, DoorRight, WindowBottom, WindowTop);
 
-            // 窓：穴のあいた金属の板と、その奥の庫内（温めるときに光る）
+            // 窓：穴のあいた金属の板。その奥に、本物の庫内が見える（12-07。前は、扉の裏に庫内に見せる板を貼っていた）
             RoundedBox(microwave, "DoorMesh", P(windowCenterX, -2.2f, windowCenterZ), new Vector3(windowWidth, 0.3f, windowHeight), 0,
                 KitchenMaterials.MicrowaveMesh);
-            RoundedBox(microwave, "Cavity", P(windowCenterX, -0.7f, windowCenterZ), new Vector3(windowWidth, 1.2f, windowHeight), 0,
-                KitchenMaterials.MicrowaveCavity);
         }
 
         /// <summary>

@@ -65,6 +65,8 @@ namespace Omamagoto.Kitchen
         PanView pan;
         bool panSearched;
         readonly Dictionary<Transform, Quaternion> restRotations = new Dictionary<Transform, Quaternion>(); // 出したときの向き
+        readonly Dictionary<Transform, Quaternion> uprights = new Dictionary<Transform, Quaternion>();      // はじめの、立った向き（かくしたら、もどす）
+        readonly Dictionary<Transform, float> lifts = new Dictionary<Transform, float>();                  // 横になった物の、原点から形のいちばん下までの高さ（m）
         readonly Dictionary<Transform, Vector3> physicsAnchors = new Dictionary<Transform, Vector3>();  // 物理で動いている物と、物理にしたときの届いた位置
         readonly Dictionary<Transform, Vector3> rawTargets = new Dictionary<Transform, Vector3>();      // 届いた位置（フライパンをよける前）
         readonly Dictionary<Transform, bool> ignoringPan = new Dictionary<Transform, bool>();   // フライパンとぶつからないことにしているか
@@ -192,6 +194,15 @@ namespace Omamagoto.Kitchen
         void HandleReset(ScreenEvent e)
         {
             HideAll();
+            foreach (var list in shown.Values)
+                foreach (var shape in list)
+                    if (shape.TryGetComponent(out CookablePiece cookable)) cookable.Uncook();
+        }
+
+        static bool Contains(IReadOnlyList<CookablePiece> list, CookablePiece piece)
+        {
+            for (int i = 0; i < list.Count; i++) if (list[i] == piece) return true;
+            return false;
         }
 
         void HideAll()
@@ -224,8 +235,15 @@ namespace Omamagoto.Kitchen
                 {
                     ignoringPan.Remove(shape); // かくすと、ぶつからない設定は消える（Unity のきまり）
                     StopPhysics(shape);
+                    if (shape.TryGetComponent(out CookablePiece raw) && raw.Doneness > 0) raw.Uncook(); // 次に出すときは生
+                    if (uprights.TryGetValue(shape, out Quaternion upright)) shape.rotation = upright; // 次に出すときは立った向き
+                    lifts.Remove(shape);
                     continue;
                 }
+                if (!uprights.ContainsKey(shape)) uprights[shape] = shape.rotation;
+                // 盛りつけで皿へ飛んでいる・皿にのっている物は、さわらない（フライパンにもどさない）
+                if (Flight.IsFlying(shape.gameObject)) continue;
+                if (pan != null && shape.TryGetComponent(out CookablePiece served) && Contains(pan.OnPlate, served)) continue;
                 Vector3 target = pair.Value;
                 bool inPan = pan != null && IsInPan(target);
                 if (physicsAnchors.TryGetValue(shape, out Vector3 anchor))
@@ -241,10 +259,13 @@ namespace Omamagoto.Kitchen
                 }
                 if (!restRotations.ContainsKey(shape)) restRotations[shape] = shape.rotation;
                 IgnorePanCollision(shape, inPan); // ふちを越えて落ちるあいだは、フライパンとぶつからない
-                Follow(shape, target);
+                // 横になっている物は、形のいちばん下が、下の物の上にのる高さにする（12-07）
+                lifts.TryGetValue(shape, out float lift);
+                Vector3 placed = target + Vector3.up * lift;
+                Follow(shape, placed);
                 // フライパンの中に落ちて止まったら、物理で動かす
                 fallSpeeds.TryGetValue(shape, out float falling);
-                if (inPan && pan.IsResting && falling == 0 && Vector3.Distance(shape.position, target) < 0.003f) StartPhysics(shape, target);
+                if (inPan && pan.IsResting && falling == 0 && Vector3.Distance(shape.position, placed) < 0.003f) StartPhysics(shape, target);
             }
         }
 
@@ -258,6 +279,7 @@ namespace Omamagoto.Kitchen
             if (body == null) return;
             IgnorePanCollision(shape, false); // フライパンにのる・ぶつかる
             physicsAnchors[shape] = target;
+            if (shape.TryGetComponent(out CookablePiece cookable)) pan.Adopt(cookable); // 焼ける・跳ねる・盛りつけられる
             shape.position += Vector3.up * 0.001f;
             body.isKinematic = false;
             body.useGravity = true;
@@ -271,6 +293,7 @@ namespace Omamagoto.Kitchen
         void StopPhysics(Transform shape)
         {
             if (!physicsAnchors.Remove(shape)) return;
+            if (pan != null && shape.TryGetComponent(out CookablePiece cookable)) pan.Forget(cookable); // フライパンから出した
             var body = shape.GetComponent<Rigidbody>();
             if (body != null)
             {
@@ -284,19 +307,30 @@ namespace Omamagoto.Kitchen
                 body.interpolation = RigidbodyInterpolation.None;
             }
             fallSpeeds[shape] = 0;
-            if (restRotations.TryGetValue(shape, out Quaternion rest)) shape.rotation = rest; // 転がった向きを、もとにもどす
+            // 転がった向きのまま動かす（12-07 ユーザー「持ったら、横から縦の元の向きに勝手にもどる」）。
+            // 横になっていると、原点（立ったときの底の真ん中）が形のいちばん下ではないので、その分だけ上げて置く
+            restRotations[shape] = shape.rotation;
+            lifts[shape] = Mathf.Max(0, shape.position.y - LowestPoint(shape));
         }
 
         /// <summary>
-        /// 物理で動いている物が、フライパンから大きく出たら（底の下・ふちの外）、フライパンの中へもどす
-        /// （傾けすぎても、中の物は落とさない。12-07 にユーザーが決めた）
+        /// 物理で動いている物を見る（2026-12-07 ユーザー「いくら振っても落ちない」。前は、こぼれても中へもどしていた）：
+        ///   - フライパンの中 → フライパンの中の物（焼ける）。ふちを越えてこぼれた → 外す（焼けない）。本物どおり台に落ちる
+        ///   - ふちの内側なのに底の下 → うすい底をぬけた（物理のまちがい）ので、中へもどす
+        ///   - 台の下まで落ちた → 台の上にもどす
         /// </summary>
         void KeepInPan(Transform shape)
         {
-            Vector3 local = pan.transform.InverseTransformPoint(shape.position);
-            float rim = KitchenLayout.PanRadius / 1000f + 0.03f;
-            if (local.y > -0.03f && new Vector2(local.x, local.z).magnitude < rim) return;
             var body = shape.GetComponent<Rigidbody>();
+            PanView.CatchBelowTable(body);
+            Vector3 local = pan.transform.InverseTransformPoint(shape.position);
+            bool insideRim = new Vector2(local.x, local.z).magnitude < KitchenLayout.PanRadius / 1000f + 0.005f;
+            if (shape.TryGetComponent(out CookablePiece cookable))
+            {
+                if (insideRim && local.y > -0.01f && local.y < 0.045f) pan.Adopt(cookable); // ふちの少し上まで
+                else pan.Forget(cookable);
+            }
+            if (!insideRim || local.y > -0.03f) return;
             Vector3 back = pan.transform.TransformPoint(new Vector3(0, 0.03f, 0));
             if (body != null)
             {
@@ -305,6 +339,61 @@ namespace Omamagoto.Kitchen
                 body.position = back;
             }
             shape.position = back;
+        }
+
+        /// <summary>形のいちばん下の高さ（m。形を囲む箱の下の面）</summary>
+        static float LowestPoint(Transform shape)
+        {
+            var renderers = shape.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return shape.position.y;
+            float lowest = float.PositiveInfinity;
+            foreach (var r in renderers) lowest = Mathf.Min(lowest, r.bounds.min.y);
+            return lowest;
+        }
+
+        /// <summary>届いた位置 raw の物の、見た目の真ん中（形を囲む箱の真ん中）。横になっていても合う。見つからなければ raw の少し上</summary>
+        public Vector3 ShownCenter(Vector3 raw)
+        {
+            Transform shape = ShapeAt(raw);
+            if (shape == null) return raw + Vector3.up * 0.04f;
+            var renderers = shape.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return shape.position + Vector3.up * 0.04f;
+            Bounds bounds = renderers[0].bounds;
+            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            return bounds.center;
+        }
+
+        /// <summary>届いた位置 raw の物の、焼け具合（0 = 生。見つからなければ 0）</summary>
+        public float DonenessAt(Vector3 raw)
+        {
+            Transform shape = ShapeAt(raw);
+            return shape != null && shape.TryGetComponent(out CookablePiece cookable) ? cookable.Doneness : 0;
+        }
+
+        /// <summary>届いた位置 raw の物を、この焼け具合にする（まな板から、焼いた野菜をよけたとき）。物がまだ出ていなければ false</summary>
+        public bool SetDonenessAt(Vector3 raw, float doneness)
+        {
+            Transform shape = ShapeAt(raw);
+            if (shape == null || !shape.TryGetComponent(out CookablePiece cookable)) return false;
+            cookable.SetDoneness(doneness);
+            return true;
+        }
+
+        Transform ShapeAt(Vector3 raw)
+        {
+            Transform best = null;
+            float bestDistance = 0.03f;
+            foreach (var pair in rawTargets)
+            {
+                if (!pair.Key.gameObject.activeSelf) continue;
+                float distance = Vector3.Distance(pair.Value, raw);
+                if (distance < bestDistance)
+                {
+                    best = pair.Key;
+                    bestDistance = distance;
+                }
+            }
+            return best;
         }
 
         /// <summary>
@@ -494,6 +583,7 @@ namespace Omamagoto.Kitchen
             box.center = result.center;
             box.size = result.size;
             box.sharedMaterial = VegetableSurface;
+            root.gameObject.AddComponent<CookablePiece>(); // フライパンの中で焼ける（色が変わる。12-07）
             var body = root.gameObject.AddComponent<Rigidbody>();
             body.mass = 0.08f;
             body.linearDamping = 0.1f;

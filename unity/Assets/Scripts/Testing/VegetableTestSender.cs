@@ -10,10 +10,14 @@ namespace Omamagoto.Testing
     /// カメラのかわりに、マウスでコンロの上の野菜を動かす（カメラがつなげないときに、画面での出方を試す用。2026-11-30）。
     /// カメラ（camera/veg_watch.py）と同じ items（zone: "stove"）を送り続けるので、画面の動き（StoveItemsView）は本番と同じになる。
     ///
-    ///   V             野菜のテストを始める / 終わる（ピーマンとブロッコリーが、コンロの手前に出る）
+    ///   V             野菜のテストを始める / 終わる（ピーマンとブロッコリーが、コンロの手前に出る）。
+    ///                 12-07 から、再生したときに始まっている（testingAtStart）。カメラから野菜の位置が届いたら、自動でやめる
     ///   マウスの左    野菜をつかんで動かす（フライパンの上で放すと、ふちを越えて中に落ちる）。
     ///                 まな板の野菜・切ったかけら・フライパンや皿のピースも、つかんで動かせる（12-07。ピースは放すと落ちる）。
-    ///                 コンロの野菜をまな板の上で放すと、まな板の野菜になって、C キー・包丁で切れる
+    ///                 コンロの野菜をまな板の上で放すと、まな板の野菜になって、C キー・包丁で切れる（まな板には何個でも置ける。
+    ///                 切れるのは、最後に置いた・さわった野菜。前の野菜は、その場に残る。12-07）
+    ///   皿・塩・こしょう・電子レンジ  左ドラッグで、台の上を動かせる（12-07）
+    ///   電子レンジの扉  つかんで引くと、手で開けるように、マウスの向きまで開く（途中で止められる）
     ///   つまみ        コンロのつまみをつかんで、まわりを回すようにドラッグすると回る（右回りで強く）。ホイールでも回せる。
     ///                 テスト中でなくても使える（2026-12-07）
     ///   マウスの右    野菜を消す
@@ -36,12 +40,14 @@ namespace Omamagoto.Testing
         [SerializeField] float pickPixels = 70;
         [Tooltip("items を送る間かくの秒数（StoveItemsView は 1 秒届かないと消すので、それより短く）")]
         [SerializeField] float sendInterval = 0.1f;
+        [Tooltip("再生したときから、マウスで動かせるようにする（V キーを押さなくてよい）。カメラから野菜の位置が届いたら、自動でやめる")]
+        [SerializeField] bool testingAtStart = true;
         [Tooltip("持ち上げたフライパンの高さ（五徳の上から。m）")]
         [SerializeField] float panLiftHeight = 0.06f;
         [Tooltip("ホイール 1 目盛りで傾ける角度（度）")]
         [SerializeField] float panTiltPerNotch = 6f;
-        [Tooltip("傾けられる角度の上限（度）")]
-        [SerializeField] float panMaxTilt = 40f;
+        /// <summary>傾けられる角度の上限（度）。12-07：40 → 75（皿に流しこめる・こぼせる）。シーンに保存しない（古い値が残らないように）</summary>
+        const float panMaxTilt = 75f;
 
         LocalEventSender sender;
         DemoPlayer demo;
@@ -68,6 +74,43 @@ namespace Omamagoto.Testing
             demo = GetComponent<DemoPlayer>(); // なくてもよい
         }
 
+        // 2026-12-07 ユーザー「最初からカーソルで動かす前提で」：再生したときから、マウスで動かせる（自動のデモは流さない）
+        void Start()
+        {
+            // 動かした電子レンジ・皿の位置の、はじめの位置（動いた分を KitchenLayout に知らせる）
+            KitchenLayout.MicrowaveMovedMm = Vector2.zero;
+            KitchenLayout.PlateMovedMm = Vector2.zero;
+            KitchenLayout.MicrowaveDoorOpen = false;
+            var microwave = GameObject.Find("Microwave");
+            if (microwave != null) microwaveStart = microwave.transform.position;
+            var plateObject = GameObject.Find("Plate");
+            if (plateObject != null) plateStart = plateObject.transform.position;
+            if (testingAtStart) SetTesting(true);
+        }
+
+        Vector3 microwaveStart, plateStart;
+
+        void OnEnable() => GetComponent<EventRouter>().OnItems += HandleItemsFromOthers;
+
+        void OnDisable() => GetComponent<EventRouter>().OnItems -= HandleItemsFromOthers;
+
+        /// <summary>
+        /// カメラ（マウスではない所）から、コンロの野菜の位置が届いた：本番なので、マウスで動かすのをやめる
+        /// （両方が送ると、野菜がマウスの位置とカメラの位置を行ったり来たりする）
+        /// </summary>
+        void HandleItemsFromOthers(ScreenEvent e)
+        {
+            if (!testing || e.Zone != "stove" || e.Device == "mouse") return;
+            testing = false;
+            dragging = -1;
+            items.Clear();
+            ReleasePan();
+            ReleaseGrabbed();
+            draggingProp = null;
+            grabbedDoor = null;
+            Debug.Log("[野菜のテスト] カメラから野菜の位置が届いたので、マウスで動かすのをやめました（V キーで、また始められます）");
+        }
+
         void Update()
         {
             // 再生中にスクリプトを読み直すと、ふつうのクラス（LocalEventSender）は空になる。そのときは作り直す（2026-12-01）
@@ -86,6 +129,7 @@ namespace Omamagoto.Testing
                 sender.Items("stove", items.ToArray());
                 lastSent = Time.time;
             }
+            ApplyPendingDoneness();
         }
 
         /// <summary>まな板の野菜を、次の種類にかえる（B キー・テストのボタン）</summary>
@@ -115,9 +159,10 @@ namespace Omamagoto.Testing
                 return;
             }
             if (demo != null) demo.StopByUser();
-            // コンロの手前のはし（フライパンの外）に、左右に 1 つずつ
-            items.Add(new SeenItem { Item = "pepper", X = 0.2f, Y = 0.1f });
-            items.Add(new SeenItem { Item = "broccoli", X = 0.8f, Y = 0.1f });
+            // はじめに 2 つ出す
+            // ピーマンはコンロの左手前、ブロッコリーはまな板とコンロのあいだ（12-07：前の右手前は、フライパンの柄の真下で、柄がめりこんで見えた）
+            items.Add(new SeenItem { Item = "pepper", X = 0.15f, Y = 0.1f });
+            items.Add(new SeenItem { Item = "broccoli", X = -0.25f, Y = 0.3f });
             nextKind = 2;
             lastSent = -999;
         }
@@ -151,6 +196,20 @@ namespace Omamagoto.Testing
             }
 
             if (TestButtonPanel.IsOverPanel(pointer)) return; // テストのボタンを押しているときは、野菜をつかまない
+            if (grabbedDoor != null)
+            {
+                DragDoor(camera, pointer);
+                if (mouse.leftButton.wasReleasedThisFrame || !mouse.leftButton.isPressed) grabbedDoor = null;
+                return;
+            }
+
+            if (draggingProp != null)
+            {
+                DragProp(camera, pointer);
+                if (mouse.leftButton.wasReleasedThisFrame || !mouse.leftButton.isPressed) ReleaseProp(pointer);
+                return;
+            }
+
             if (heldPiece != null || draggingBoard)
             {
                 if (heldPiece != null) HoldPiece(camera, pointer);
@@ -161,17 +220,29 @@ namespace Omamagoto.Testing
 
             if (mouse.leftButton.wasPressedThisFrame)
             {
-                // つかむ順：切ったかけら・フライパンや皿のピース（マウスの下）→ いちばん近い野菜（コンロの野菜・まな板の野菜）→ フライパン
+                // つかむ順：マウスの真下のかけら・ピース → いちばん近い野菜（コンロの野菜・まな板の野菜・かけら・ピース。
+                // 横になっていても、どこにあっても、近くをクリックすればつかめる。12-07）→ 電子レンジの扉など → フライパン
                 if (TryPickPiece(camera, pointer)) return;
                 dragging = Nearest(camera, pointer, out float stoveDistance);
-                if (BoardVegetableDistance(camera, pointer) < Mathf.Min(stoveDistance, pickPixels))
+                float boardDistance = BoardVegetableDistance(camera, pointer);
+                float pieceDistance = NearestPieceDistance(camera, pointer, out Rigidbody nearPiece);
+                float pick = PickRadius;
+                if (pieceDistance < pick && pieceDistance < stoveDistance && pieceDistance < boardDistance)
+                {
+                    dragging = -1;
+                    StartHoldingPiece(nearPiece);
+                    return;
+                }
+                if (boardDistance < Mathf.Min(stoveDistance, pick))
                 {
                     dragging = -1;
                     draggingBoard = true;
                     return;
                 }
                 if (dragging >= 0) MoveItemToShown(dragging);
-                // 野菜が近くになければ、フライパンをつかむ
+                // 野菜が近くになければ、電子レンジの扉 → 皿・塩・こしょう・電子レンジ → フライパン
+                if (dragging < 0 && TryGrabDoor(camera, pointer)) return;
+                if (dragging < 0 && TryGrabProp(camera, pointer)) return;
                 if (dragging < 0 && PointsAtPan(camera, pointer))
                 {
                     StartHoldingPan(camera, pointer);
@@ -192,11 +263,366 @@ namespace Omamagoto.Testing
 
             if (dragging >= 0 && dragging < items.Count && TryPointOnKitchen(camera, pointer, out Vector2 uv))
             {
+                // 塩・こしょうの入れ物の中・ほかの野菜（まな板の野菜も）には入らない（すり抜けない。12-07）
+                Vector3 world = KitchenLayout.StoveAreaToWorld(uv.x, uv.y);
+                var obstacles = ShakerFeet(null);
+                AddBoardWholeFoot(obstacles);
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (i == dragging) continue;
+                    Vector3 other = ShownPosition(items[i]);
+                    obstacles.Add(Foot.Circle(new Vector2(other.x, other.z), 0.03f));
+                }
+                Vector2 flat = PushOut(Foot.Circle(new Vector2(world.x, world.z), 0.03f), obstacles).Center;
                 var item = items[dragging];
-                item.X = uv.x;
-                item.Y = uv.y;
+                item.X = (flat.x * 1000 - KitchenLayout.StoveX) / KitchenLayout.StoveWidth;
+                item.Y = flat.y * 1000 / (KitchenLayout.StoveY + KitchenLayout.StoveDepth);
                 items[dragging] = item;
             }
+        }
+
+        // ---------------- 皿・塩・こしょう・電子レンジを動かす（2026-12-07） ----------------
+        // 中間発表（12-08）用：本物のおもちゃとの同期ができるまで、マウスで台の上を動かす。
+        // 台の上をすべらせて動かす（高さはそのまま）。皿は、のっている料理もいっしょに動く。塩・こしょうは、振ったあと動かした先にもどる。
+        // 電子レンジは、動かさずにクリックだけすると、扉が開く・閉まる（M キーと同じ door を送る）
+
+        Transform draggingProp;
+        bool propLocked;     // 動かせない（描画がまとめられている）。クリックだけ受けつける
+        string notice;       // 画面に少しのあいだ出すお知らせ
+        float noticeUntil;
+        Vector3 propGrabOffset;
+        Vector2 propPressPointer;
+        bool propMoved;
+
+        /// <summary>マウスの下の、皿・塩・こしょう・電子レンジ（形を囲む箱で見る）をつかむ</summary>
+        bool TryGrabProp(Camera camera, Vector2 pointer)
+        {
+            Ray ray = camera.ScreenPointToRay(pointer);
+            Transform best = null;
+            float bestDistance = float.PositiveInfinity;
+            foreach (var prop in Props())
+            {
+                if (prop == null) continue;
+                var shaker = prop.GetComponent<ShakerView>();
+                if (shaker != null && !shaker.IsHome) continue; // 振っている途中
+                if (!TryBounds(prop, out Bounds bounds) || !bounds.IntersectRay(ray, out float distance)) continue;
+                if (distance < bestDistance)
+                {
+                    best = prop;
+                    bestDistance = distance;
+                }
+            }
+            if (best == null) return false;
+            if (IsStaticBatched(best))
+            {
+                // 「描画をまとめる」印のついたシーンのまま再生している：動かすと、見た目が一部だけ元の場所に残るので動かさない
+                notice = "電子レンジ・皿を動かすには、再生を止めて、シーン（SampleScene）を開き直してください（保存はしない）。扉はつかんで開けられます";
+                noticeUntil = Time.time + 5f;
+                propPressPointer = pointer;
+                propMoved = false;
+                propLocked = true;
+                return true;
+            }
+            if (!TryPointOnPlane(camera, pointer, best.position.y, out Vector3 point)) return false;
+            if (demo != null) demo.StopByUser();
+            propLocked = false;
+            draggingProp = best;
+            propGrabOffset = new Vector3(best.position.x - point.x, 0, best.position.z - point.z);
+            // つかんだ物の、上から見た形（電子レンジは長方形、ほかは円）。扉を開けていても、本体の大きさで
+            TryBounds(best, out Bounds grabbed, skipDoor: true);
+            propFootOffset = new Vector2(grabbed.center.x - best.position.x, grabbed.center.z - best.position.z);
+            propFootHalf = new Vector2(grabbed.extents.x, grabbed.extents.z);
+            propFootIsRect = best.name == "Microwave";
+            propPressPointer = pointer;
+            propMoved = false;
+            return true;
+        }
+
+        /// <summary>つかんだ物を、マウスの所へ（台の上をすべらせる）</summary>
+        void DragProp(Camera camera, Vector2 pointer)
+        {
+            if (propLocked) return;
+            if (Vector2.Distance(pointer, propPressPointer) > 6f) propMoved = true;
+            if (!propMoved || !TryPointOnPlane(camera, pointer, draggingProp.position.y, out Vector3 point)) return;
+            Vector3 next = point + propGrabOffset;
+            // ほかの物（コンロ・まな板・フライパン・ほかの皿や入れ物・野菜）に重ならない所まで押しもどす（すり抜けない。12-07）
+            Vector2 center = new Vector2(next.x, next.z) + propFootOffset;
+            Foot moving = propFootIsRect ? Foot.Rect(center, propFootHalf) : Foot.Circle(center, Mathf.Max(propFootHalf.x, propFootHalf.y));
+            moving = PushOut(moving, PropObstacles(draggingProp));
+            next.x = moving.Center.x - propFootOffset.x;
+            next.z = moving.Center.y - propFootOffset.y;
+            // 台からはみ出さない
+            Vector2 half = propFootIsRect ? propFootHalf : Vector2.one * Mathf.Max(propFootHalf.x, propFootHalf.y);
+            next.x = Mathf.Clamp(next.x, half.x - propFootOffset.x, KitchenLayout.Width / 1000f - half.x - propFootOffset.x);
+            next.z = Mathf.Clamp(next.z, half.y - propFootOffset.y, KitchenLayout.Depth / 1000f - half.y - propFootOffset.y);
+            Vector3 delta = next - draggingProp.position;
+            if (delta.sqrMagnitude < 1e-10f) return;
+
+            var shaker = draggingProp.GetComponent<ShakerView>();
+            if (shaker != null)
+            {
+                shaker.MoveHome(delta);
+                return;
+            }
+            draggingProp.position = next;
+            if (draggingProp.name == "Plate")
+            {
+                MovePlatePieces(delta);
+                KitchenLayout.PlateMovedMm = new Vector2(next.x - plateStart.x, next.z - plateStart.z) * 1000;
+            }
+            if (draggingProp.name == "Microwave")
+                KitchenLayout.MicrowaveMovedMm = new Vector2(next.x - microwaveStart.x, next.z - microwaveStart.z) * 1000;
+        }
+
+        Vector2 propFootOffset; // つかんだ物の、上から見た形の真ん中（物の原点から。m）
+        Vector2 propFootHalf;   // 上から見た形の、半分の大きさ（m）
+        bool propFootIsRect;
+
+        // ---------------- すり抜けない（上から見た形で、重ならないように押しもどす。2026-12-07） ----------------
+        // マウスで動かす物は、位置を直接書きかえるので、物理ではぶつからない。だから、上から見た形（円・長方形）どうしが
+        // 重ならないように、重なった分だけ押しもどす。何回かくり返して、いくつもの物にはさまれても、重ならない所を見つける
+
+        /// <summary>上から見た形（円か、向きがそろった長方形）。単位は m</summary>
+        struct Foot
+        {
+            public Vector2 Center;
+            public bool IsCircle;
+            public float Radius;
+            public Vector2 Half;
+
+            public static Foot Circle(Vector2 center, float radius) => new Foot { Center = center, IsCircle = true, Radius = radius };
+            public static Foot Rect(Vector2 center, Vector2 half) => new Foot { Center = center, IsCircle = false, Half = half };
+            public static Foot FromBounds(Bounds b, bool rect) => rect
+                ? Rect(new Vector2(b.center.x, b.center.z), new Vector2(b.extents.x, b.extents.z))
+                : Circle(new Vector2(b.center.x, b.center.z), Mathf.Max(b.extents.x, b.extents.z));
+        }
+
+        /// <summary>moving を、obstacles のどれとも重ならない所まで押しもどす</summary>
+        static Foot PushOut(Foot moving, List<Foot> obstacles)
+        {
+            for (int pass = 0; pass < 6; pass++)
+            {
+                bool pushed = false;
+                foreach (var obstacle in obstacles)
+                {
+                    Vector2 push = Separation(moving, obstacle);
+                    if (push.sqrMagnitude < 1e-12f) continue;
+                    moving.Center += push;
+                    pushed = true;
+                }
+                if (!pushed) break;
+            }
+            return moving;
+        }
+
+        /// <summary>a を、b と重ならないようにするために動かす分（重なっていなければ 0）</summary>
+        static Vector2 Separation(Foot a, Foot b)
+        {
+            const float gap = 0.001f;
+            if (a.IsCircle && b.IsCircle)
+            {
+                Vector2 d = a.Center - b.Center;
+                float need = a.Radius + b.Radius + gap;
+                if (d.magnitude >= need) return Vector2.zero;
+                Vector2 direction = d.magnitude > 1e-5f ? d.normalized : Vector2.right;
+                return direction * (need - d.magnitude);
+            }
+            if (a.IsCircle) return CircleOutOfRect(a.Center, a.Radius + gap, b.Center, b.Half);
+            if (b.IsCircle) return -CircleOutOfRect(b.Center, b.Radius + gap, a.Center, a.Half);
+            // 長方形どうし：重なりの少ない向きへ
+            Vector2 delta = a.Center - b.Center;
+            float overlapX = a.Half.x + b.Half.x + gap - Mathf.Abs(delta.x);
+            float overlapY = a.Half.y + b.Half.y + gap - Mathf.Abs(delta.y);
+            if (overlapX <= 0 || overlapY <= 0) return Vector2.zero;
+            return overlapX < overlapY
+                ? new Vector2(delta.x >= 0 ? overlapX : -overlapX, 0)
+                : new Vector2(0, delta.y >= 0 ? overlapY : -overlapY);
+        }
+
+        /// <summary>円（中心 c・半径 r）を、長方形（中心 rc・半分の大きさ half）から出すために、円を動かす分</summary>
+        static Vector2 CircleOutOfRect(Vector2 c, float r, Vector2 rc, Vector2 half)
+        {
+            Vector2 local = c - rc;
+            Vector2 nearest = new Vector2(Mathf.Clamp(local.x, -half.x, half.x), Mathf.Clamp(local.y, -half.y, half.y));
+            Vector2 d = local - nearest;
+            if (d.sqrMagnitude > 1e-10f)
+            {
+                float distance = d.magnitude;
+                return distance >= r ? Vector2.zero : d / distance * (r - distance);
+            }
+            // 円の真ん中が長方形の中：いちばん近いふちから外へ
+            float right = half.x - local.x, left = half.x + local.x, top = half.y - local.y, bottom = half.y + local.y;
+            float min = Mathf.Min(Mathf.Min(right, left), Mathf.Min(top, bottom));
+            if (min == right) return new Vector2(right + r, 0);
+            if (min == left) return new Vector2(-(left + r), 0);
+            if (min == top) return new Vector2(0, top + r);
+            return new Vector2(0, -(bottom + r));
+        }
+
+        /// <summary>まな板の丸ごとの野菜（切る前）の、上から見た形を足す</summary>
+        void AddBoardWholeFoot(List<Foot> feet)
+        {
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (board == null || board.IsCut || board.Root == null || board.Root.childCount == 0) return;
+            if (TryBounds(board.Root, out Bounds b)) feet.Add(Foot.FromBounds(b, rect: false));
+        }
+
+        /// <summary>塩・こしょうの入れ物の、上から見た形（except はのぞく）</summary>
+        static List<Foot> ShakerFeet(Transform except)
+        {
+            var feet = new List<Foot>();
+            foreach (var shaker in FindObjectsByType<ShakerView>(FindObjectsSortMode.None))
+            {
+                if (shaker.transform == except || !shaker.IsHome) continue;
+                if (TryBounds(shaker.transform, out Bounds b)) feet.Add(Foot.FromBounds(b, rect: false));
+            }
+            return feet;
+        }
+
+        /// <summary>皿・塩・こしょう・電子レンジを動かすときに、ぶつかる物</summary>
+        List<Foot> PropObstacles(Transform moving)
+        {
+            var feet = ShakerFeet(moving);
+            // コンロ・まな板（動かない）
+            feet.Add(Foot.Rect(new Vector2(KitchenLayout.StoveX + KitchenLayout.StoveWidth / 2, KitchenLayout.StoveY + KitchenLayout.StoveDepth / 2) / 1000f,
+                new Vector2(KitchenLayout.StoveWidth, KitchenLayout.StoveDepth) / 2000f));
+            feet.Add(Foot.Rect(new Vector2(KitchenLayout.BoardX + KitchenLayout.BoardWidth / 2, KitchenLayout.BoardY + KitchenLayout.BoardDepth / 2) / 1000f,
+                new Vector2(KitchenLayout.BoardWidth, KitchenLayout.BoardDepth) / 2000f));
+            // ほかの皿・電子レンジ
+            foreach (string name in new[] { "Plate", "Microwave" })
+            {
+                var other = GameObject.Find(name);
+                if (other == null || other.transform == moving) continue;
+                if (TryBounds(other.transform, out Bounds b, skipDoor: true)) feet.Add(Foot.FromBounds(b, rect: name == "Microwave"));
+            }
+            // フライパン
+            if (pan == null) pan = FindAnyObjectByType<PanView>();
+            if (pan != null) feet.Add(Foot.Circle(new Vector2(pan.transform.position.x, pan.transform.position.z), KitchenLayout.PanRadius / 1000f));
+            // コンロの野菜・まな板の野菜
+            if (stoveItems == null) stoveItems = FindAnyObjectByType<StoveItemsView>();
+            if (stoveItems != null)
+            {
+                foreach (Transform shape in stoveItems.transform)
+                    if (shape.gameObject.activeSelf && TryBounds(shape, out Bounds b)) feet.Add(Foot.FromBounds(b, rect: false));
+            }
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (board != null && !board.IsCut && board.Root != null && board.Root.childCount > 0 && TryBounds(board.Root, out Bounds whole))
+                feet.Add(Foot.FromBounds(whole, rect: false));
+            return feet;
+        }
+
+        /// <summary>皿にのっている料理（ピース）を、皿といっしょに動かす</summary>
+        void MovePlatePieces(Vector3 delta)
+        {
+            if (pan == null) pan = FindAnyObjectByType<PanView>();
+            if (pan == null) return;
+            foreach (var piece in pan.OnPlate)
+            {
+                if (piece == null || Flight.IsFlying(piece.gameObject)) continue;
+                if (piece.TryGetComponent(out Rigidbody body))
+                {
+                    body.position += delta;
+                    if (!body.isKinematic) body.linearVelocity = Vector3.zero;
+                }
+                piece.transform.position += delta;
+            }
+        }
+
+        /// <summary>放す</summary>
+        void ReleaseProp(Vector2 pointer)
+        {
+            draggingProp = null;
+        }
+
+        // ---------------- 電子レンジの扉を、つかんで開ける（2026-12-07） ----------------
+        // 扉をつかんで、マウスを動かすと、手で引いたように、蝶番（左のはし）のまわりに、マウスのある向きまで扉が回る。
+        // 途中で放せば、その角度のまま（ユーザー「パカッと開くんじゃなくて、ちゃんと持って開けられるように」）。
+        // カメラの扉の角度と同じ door（角度つき）を送る
+
+        MicrowaveDoorView grabbedDoor;
+        float doorGrabAngle;   // つかんだときの扉の角度（度）
+        float doorGrabMouse;   // つかんだときの、マウスの向き（扉の角度で表したもの。度）
+        float lastSentDoor = -999;
+
+        /// <summary>マウスの下の、電子レンジの扉（形を囲む箱で見る）をつかむ</summary>
+        bool TryGrabDoor(Camera camera, Vector2 pointer)
+        {
+            var door = FindAnyObjectByType<MicrowaveDoorView>();
+            if (door == null || !TryBounds(door.transform, out Bounds bounds)) return false;
+            if (!bounds.IntersectRay(camera.ScreenPointToRay(pointer))) return false;
+            if (!TryDoorMouseAngle(camera, pointer, door, out float mouseAngle)) return false;
+            if (demo != null) demo.StopByUser();
+            grabbedDoor = door;
+            doorGrabAngle = door.Angle;
+            doorGrabMouse = mouseAngle;
+            return true;
+        }
+
+        /// <summary>つかんだ扉を、マウスの向きに合わせて回す</summary>
+        void DragDoor(Camera camera, Vector2 pointer)
+        {
+            if (!TryDoorMouseAngle(camera, pointer, grabbedDoor, out float mouseAngle)) return;
+            float degrees = Mathf.Clamp(doorGrabAngle + Mathf.DeltaAngle(doorGrabMouse, mouseAngle), 0, 110);
+            if (Mathf.Abs(degrees - lastSentDoor) < 0.5f) return;
+            lastSentDoor = degrees;
+            sender.DoorAngle(degrees);
+        }
+
+        /// <summary>
+        /// マウスの指す所（蝶番の高さの水平な面の上）が、蝶番から見てどの向きか。扉の角度（度。閉まった向きが 0、手前に開くと +）で返す
+        /// </summary>
+        static bool TryDoorMouseAngle(Camera camera, Vector2 pointer, MicrowaveDoorView door, out float angle)
+        {
+            angle = 0;
+            Transform hinge = door.transform;
+            if (!TryPointOnPlane(camera, pointer, hinge.position.y, out Vector3 point)) return false;
+            Vector3 toMouse = point - hinge.position;
+            if (new Vector2(toMouse.x, toMouse.z).magnitude < 0.01f) return false; // 蝶番のすぐ近くは、向きがとびやすい
+            Quaternion closed = hinge.parent != null ? hinge.parent.rotation : Quaternion.identity;
+            Vector3 closedDirection = closed * Vector3.right; // 閉まっているとき、蝶番から扉の先への向き
+            // 上から見て右回り（Unity の Y の回転の +）が、扉が手前に開く向き
+            angle = Vector3.SignedAngle(closedDirection, new Vector3(toMouse.x, 0, toMouse.z), Vector3.up);
+            return true;
+        }
+
+        /// <summary>
+        /// 描画がまとめられている（static batching）か。まとめられた形は、動かしても見た目が元の場所に残る。
+        /// シーンの皿・電子レンジの「描画をまとめる」印は 12-07 に外したが、Unity で古いシーンを開いたままだと残っている
+        /// </summary>
+        static bool IsStaticBatched(Transform root)
+        {
+            foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
+                if (r.isPartOfStaticBatch) return true;
+            return false;
+        }
+
+        /// <summary>動かせる物：皿・塩・こしょう・電子レンジ</summary>
+        static IEnumerable<Transform> Props()
+        {
+            var plate = GameObject.Find("Plate");
+            if (plate != null) yield return plate.transform;
+            var microwave = GameObject.Find("Microwave");
+            if (microwave != null) yield return microwave.transform;
+            foreach (var shaker in FindObjectsByType<ShakerView>(FindObjectsSortMode.None)) yield return shaker.transform;
+        }
+
+        /// <summary>物の形を囲む箱（世界の座標）。形がなければ false。skipDoor なら、電子レンジの扉をのぞく（開けると箱が大きくなるので）</summary>
+        static bool TryBounds(Transform root, out Bounds bounds, bool skipDoor = false)
+        {
+            bounds = default;
+            bool found = false;
+            foreach (var r in root.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer) continue; // 塩・こしょうの粒
+                if (skipDoor && r.GetComponentInParent<MicrowaveDoorView>() != null) continue;
+                if (!found)
+                {
+                    bounds = r.bounds;
+                    found = true;
+                }
+                else bounds.Encapsulate(r.bounds);
+            }
+            return found;
         }
 
         // ---------------- コンロのつまみを回す（2026-12-07） ----------------
@@ -248,7 +674,8 @@ namespace Omamagoto.Testing
                 return true;
             }
 
-            if (!over || TestButtonPanel.IsOverPanel(pointer) || holdingPan || heldPiece != null || draggingBoard || dragging >= 0) return false;
+            if (!over || TestButtonPanel.IsOverPanel(pointer) || holdingPan || heldPiece != null || draggingBoard || dragging >= 0
+                || draggingProp != null || grabbedDoor != null) return false;
             if (mouse.leftButton.wasPressedThisFrame)
             {
                 turningKnob = true;
@@ -378,12 +805,15 @@ namespace Omamagoto.Testing
         int Nearest(Camera camera, Vector2 pointer, out float distanceOut)
         {
             int best = -1;
-            float bestDistance = pickPixels;
+            float bestDistance = PickRadius;
             distanceOut = float.PositiveInfinity;
             for (int i = 0; i < items.Count; i++)
             {
                 // 野菜の真ん中あたり（のる面から 4 cm 上）を、画面の位置にする
-                Vector3 world = ShownPosition(items[i]) + Vector3.up * 0.04f;
+                // 見た目の真ん中（横になっていても、ずれない。12-07）
+                Vector3 raw = KitchenLayout.StoveAreaToWorld(items[i].X, items[i].Y);
+                if (stoveItems == null) stoveItems = FindAnyObjectByType<StoveItemsView>();
+                Vector3 world = stoveItems != null ? stoveItems.ShownCenter(raw) : raw + Vector3.up * 0.04f;
                 Vector3 screen = camera.WorldToScreenPoint(world);
                 if (screen.z <= 0) continue;
                 float distance = Vector2.Distance(pointer, screen);
@@ -420,17 +850,22 @@ namespace Omamagoto.Testing
             if (board == null) return;
 
             string kind = items[index].Item;
+            // 焼いた野菜なら、その焼け具合をまな板の野菜に引きつぐ（12-07。前は生にもどった）
+            if (stoveItems == null) stoveItems = FindAnyObjectByType<StoveItemsView>();
+            float doneness = stoveItems != null ? stoveItems.DonenessAt(world) : 0;
             if (board.Item != null && !board.IsCut && board.Root != null && board.Root.childCount > 0)
             {
-                // 前の丸ごとの野菜は、まな板の左どなり（台の上）へよける
-                float asideX = KitchenLayout.BoardX - 45;
-                float asideY = Mathf.Clamp(y, 40, KitchenLayout.BoardY + KitchenLayout.BoardDepth);
-                items.Add(new SeenItem
+                // 前の丸ごとの野菜は、はじき出さずに、その場に残す（ふつうの動かせる野菜にもどす。焼け具合もそのまま）。
+                // 12-07 ユーザー「まな板の上に 1 個しか野菜を置けない」：前は、まな板の左どなりへよけていた
+                Vector3 here = board.Root.position;
+                var aside = new SeenItem
                 {
                     Item = board.Item,
-                    X = (asideX - KitchenLayout.StoveX) / KitchenLayout.StoveWidth,
-                    Y = asideY / (KitchenLayout.StoveY + KitchenLayout.StoveDepth),
-                });
+                    X = (here.x * 1000 - KitchenLayout.StoveX) / KitchenLayout.StoveWidth,
+                    Y = here.z * 1000 / (KitchenLayout.StoveY + KitchenLayout.StoveDepth),
+                };
+                items.Add(aside);
+                if (board.WholeDoneness > 0) pendingDoneness.Add((KitchenLayout.StoveAreaToWorld(aside.X, aside.Y), board.WholeDoneness, Time.time + 1f));
             }
             else if (board.IsCut) board.ReleasePieces();
 
@@ -438,8 +873,54 @@ namespace Omamagoto.Testing
             float u = (x - KitchenLayout.BoardX) / KitchenLayout.BoardWidth;
             float depthRatio = (y - KitchenLayout.BoardY) / KitchenLayout.BoardDepth;
             sender.VegetablePosition(kind, u, KitchenLayout.BoardYFromFront ? depthRatio : 1 - depthRatio, 0);
+            board.SetWholeDoneness(doneness);
             sender.Items("stove", items.ToArray()); // すぐ消す（次に送るまで待つと、同じ野菜が 2 つ見える）
             lastSent = Time.time;
+        }
+
+        // まな板からよけた焼いた野菜に、出てきたら焼け具合を入れる（位置・焼け具合・あきらめる時刻）
+        readonly List<(Vector3 raw, float doneness, float until)> pendingDoneness = new List<(Vector3, float, float)>();
+
+        void ApplyPendingDoneness()
+        {
+            if (pendingDoneness.Count == 0) return;
+            if (stoveItems == null) stoveItems = FindAnyObjectByType<StoveItemsView>();
+            for (int i = pendingDoneness.Count - 1; i >= 0; i--)
+            {
+                var (raw, doneness, until) = pendingDoneness[i];
+                if ((stoveItems != null && stoveItems.SetDonenessAt(raw, doneness)) || Time.time > until) pendingDoneness.RemoveAt(i);
+            }
+        }
+
+        /// <summary>つかめる距離（画面のピクセル）。pickPixels は高さ 1080 の画面のとき。大きい画面ではそれに合わせて広げる</summary>
+        float PickRadius => pickPixels * Mathf.Max(1f, Screen.height / 1080f);
+
+        /// <summary>
+        /// いちばん近い、重さのある野菜のかけら・ピース（まな板で切ったかけら・フライパンや皿・こぼれた物）と、画面の上の距離。
+        /// 横になって見た目が小さくても、近くをクリックすればつかめるように（12-07。前は、ぴったり当たったときだけ）
+        /// </summary>
+        float NearestPieceDistance(Camera camera, Vector2 pointer, out Rigidbody nearest)
+        {
+            nearest = null;
+            float best = float.PositiveInfinity;
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            foreach (var piece in FindObjectsByType<CookablePiece>(FindObjectsSortMode.None))
+            {
+                if (!piece.isActiveAndEnabled) continue;
+                if (piece.GetComponentInParent<StoveItemsView>() != null) continue; // コンロの野菜は Nearest で
+                if (board != null && piece.transform == board.Root) continue;      // まな板の丸ごとは BoardVegetableDistance で
+                if (!piece.TryGetComponent(out Rigidbody body)) continue;
+                if (!TryBounds(piece.transform, out Bounds bounds)) continue;
+                Vector3 screen = camera.WorldToScreenPoint(bounds.center);
+                if (screen.z <= 0) continue;
+                float distance = Vector2.Distance(pointer, screen);
+                if (distance < best)
+                {
+                    best = distance;
+                    nearest = body;
+                }
+            }
+            return best;
         }
 
         /// <summary>まな板の丸ごとの野菜と、マウスの画面の上の距離（ピクセル）。ない・切ったあとは無限</summary>
@@ -455,8 +936,16 @@ namespace Omamagoto.Testing
         void DragBoardVegetable(Camera camera, Vector2 pointer)
         {
             if (board == null || board.Item == null || !TryHitKitchen(camera.ScreenPointToRay(pointer), out RaycastHit hit)) return;
-            float x = Mathf.Clamp(hit.point.x * 1000, 0, KitchenLayout.Width);
-            float y = Mathf.Clamp(hit.point.z * 1000, 0, KitchenLayout.Depth);
+            // 塩・こしょう・ほかの野菜（コンロの野菜）に重ならない
+            var boardObstacles = ShakerFeet(null);
+            foreach (var other in items)
+            {
+                Vector3 o = ShownPosition(other);
+                boardObstacles.Add(Foot.Circle(new Vector2(o.x, o.z), 0.03f));
+            }
+            Vector2 flat = PushOut(Foot.Circle(new Vector2(hit.point.x, hit.point.z), 0.035f), boardObstacles).Center;
+            float x = Mathf.Clamp(flat.x * 1000, 0, KitchenLayout.Width);
+            float y = Mathf.Clamp(flat.y * 1000, 0, KitchenLayout.Depth);
             float u = (x - KitchenLayout.BoardX) / KitchenLayout.BoardWidth;
             float depthRatio = (y - KitchenLayout.BoardY) / KitchenLayout.BoardDepth;
             float v = KitchenLayout.BoardYFromFront ? depthRatio : 1 - depthRatio;
@@ -482,6 +971,13 @@ namespace Omamagoto.Testing
                 bestDistance = hit.distance;
             }
             if (best == null) return false;
+            StartHoldingPiece(best);
+            return true;
+        }
+
+        /// <summary>重さのある物（かけら・ピース）をつまみ上げる</summary>
+        void StartHoldingPiece(Rigidbody best)
+        {
             if (demo != null) demo.StopByUser();
             Flight.Stop(best.gameObject);
             if (!best.isKinematic)
@@ -494,14 +990,14 @@ namespace Omamagoto.Testing
             var cookable = best.GetComponent<CookablePiece>();
             if (pan != null && cookable != null) pan.Forget(cookable);
             heldPiece = best;
-            return true;
         }
 
         /// <summary>つまんだピースを、マウスの指す所の少し上へ</summary>
         void HoldPiece(Camera camera, Vector2 pointer)
         {
             if (!TryHitKitchen(camera.ScreenPointToRay(pointer), out RaycastHit hit)) return;
-            Vector3 target = hit.point + Vector3.up * 0.05f;
+            Vector2 flat = PushOut(Foot.Circle(new Vector2(hit.point.x, hit.point.z), 0.02f), ShakerFeet(null)).Center; // 塩・こしょうに入らない
+            Vector3 target = new Vector3(flat.x, hit.point.y + 0.05f, flat.y);
             heldPiece.MovePosition(Vector3.Lerp(heldPiece.position, target, 1 - Mathf.Exp(-Time.deltaTime / 0.03f)));
         }
 
@@ -569,6 +1065,12 @@ namespace Omamagoto.Testing
 
         void OnGUI()
         {
+            if (!string.IsNullOrEmpty(notice) && Time.time < noticeUntil)
+            {
+                var style = new GUIStyle(GUI.skin.box) { fontSize = 18, wordWrap = true };
+                style.normal.textColor = Color.yellow;
+                GUI.Box(new Rect(Screen.width / 2f - 360, 20, 720, 60), notice, style);
+            }
             if (!testing) return;
             if (textStyle == null)
             {
@@ -576,7 +1078,7 @@ namespace Omamagoto.Testing
                 textStyle.normal.textColor = Color.white;
             }
             const string help = "野菜のテスト：左ドラッグで動かす（まな板の野菜・切ったかけらも）・右クリックで消す・N でふやす・V で終わる（まな板：B でかえる・C で切る・A で入れる）\n" +
-                "フライパン：左ドラッグで持つ・持ったままホイールで傾ける・すばやく左右に振ると中が跳ねる";
+                "フライパン：左ドラッグで持つ・持ったままホイールで傾ける・すばやく左右に振ると中が跳ねる　皿・塩・こしょう・電子レンジも動かせる　電子レンジの扉はつかんで引く　つまみは回す";
             var area = new Rect(8, Screen.height - 56, 960, 48);
             GUI.Box(area, GUIContent.none);
             GUI.Label(new Rect(area.x + 6, area.y + 4, area.width - 12, 40), help, textStyle);

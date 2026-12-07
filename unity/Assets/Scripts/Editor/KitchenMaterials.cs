@@ -76,6 +76,8 @@ namespace Omamagoto.Editor
         public static Material SmokedGlass => Transparent("SmokedGlass", new Color(0.02f, 0.02f, 0.025f, 0.6f), smoothness: 0.97f);
         public static Material DoorPrint => Plain("DoorPrint", new Color(0.012f, 0.012f, 0.014f), smoothness: 0.5f);
         public static Material MicrowaveMesh => PerforatedMetal("MicrowaveMesh", "generated/microwave_mesh.png", sizeMeters: 0.03f, smoothness: 0.4f, metallic: 0.6f);
+        /// <summary>電子レンジの庫内のかべ（光が当たる、明るい灰色のほうろう。2026-12-07）</summary>
+        public static Material MicrowaveInterior => Plain("MicrowaveInterior", new Color(0.7f, 0.7f, 0.68f), smoothness: 0.5f);
         public static Material MicrowaveCavity => Glowing("MicrowaveCavity", new Color(1f, 0.82f, 0.55f), intensity: 0f, baseColor: new Color(0.3f, 0.3f, 0.29f));
         public static Material MicrowaveDisplay => Glowing("MicrowaveDisplay", Color.white, intensity: 1.6f, emissionMap: "generated/microwave_display.png", mapSizeMeters: MicrowaveDisplaySize);
 

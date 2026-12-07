@@ -294,7 +294,7 @@ namespace Omamagoto.Kitchen
                 carrier.SetPositionAndRotation(wholeRoot.position, wholeRoot.rotation);
                 carrier.localScale = wholeRoot.localScale;
                 whole.SetParent(carrier, true);
-                AddBody(carrier);
+                AddCookedBody(carrier, wholeDoneness);
                 pieces.Add(carrier);
             }
 
@@ -332,6 +332,7 @@ namespace Omamagoto.Kitchen
             foreach (var half in halves)
             {
                 if (half == null) continue;
+                half.SetParent(transform, true); // まな板の野菜の入れ物から出す（次の野菜を出すときに、いっしょに消されないように）
                 if (half.TryGetComponent(out Rigidbody body))
                 {
                     body.isKinematic = false;
@@ -379,6 +380,38 @@ namespace Omamagoto.Kitchen
             whole.gameObject.SetActive(true);
             if (found.Value.lieDown) whole.localRotation = Quaternion.Euler(0, 0, -90) * whole.localRotation;
             PutBottomOnOrigin(whole, wholeRoot);
+
+            // 丸ごとの焼け具合（新しく出した野菜は生。焼いた野菜をのせたときは SetWholeDoneness で入れる）
+            wholeDoneness = 0;
+            if (wholeCookable == null && !wholeRoot.TryGetComponent(out wholeCookable)) wholeCookable = wholeRoot.gameObject.AddComponent<CookablePiece>();
+            wholeCookable.Measure();
+            wholeCookable.Uncook();
+        }
+
+        // ---------------- 焼け具合を引きつぐ（2026-12-07） ----------------
+        // ユーザー「せっかくフライパンで焦がしたのに、フライパンから出したらリセットされる」「焼いたあと切れるように」：
+        // 焼いた野菜をまな板にのせたら、その焼け具合のまま出し、切ったかけらにも引きつぐ
+
+        CookablePiece wholeCookable;
+        float wholeDoneness;
+
+        /// <summary>まな板の丸ごとの野菜の焼け具合（0 = 生）</summary>
+        public float WholeDoneness => wholeDoneness;
+
+        /// <summary>まな板の丸ごとの野菜を、この焼け具合にする（焼いた野菜をのせたとき）。切ったかけらにも引きつぐ</summary>
+        public void SetWholeDoneness(float doneness)
+        {
+            wholeDoneness = Mathf.Max(0, doneness);
+            if (isCut || wholeCookable == null) return;
+            wholeCookable.Measure();
+            wholeCookable.SetDoneness(wholeDoneness);
+        }
+
+        /// <summary>かけらに、重さ・当たり判定を付けて、焼け具合を入れる</summary>
+        static void AddCookedBody(Transform holder, float doneness)
+        {
+            AddBody(holder);
+            if (doneness > 0 && holder.TryGetComponent(out CookablePiece cookable)) cookable.SetDoneness(doneness);
         }
 
         /// <summary>まな板の上の物を消す。all なら、フライパン・皿へ行った物も消す</summary>
@@ -490,7 +523,7 @@ namespace Omamagoto.Kitchen
             foreach (var (piece, side) in pieces)
             {
                 piece.SetParent(wholeRoot, true);
-                AddBody(piece);
+                AddCookedBody(piece, wholeDoneness);
                 halves.Add(piece);
                 closedPoses.Add(new Pose(piece.localPosition, piece.localRotation));
                 openPoses.Add(OpenPoseAfterSlice(piece, normal * side, direction, plane.Point, floorY));
@@ -673,12 +706,13 @@ namespace Omamagoto.Kitchen
                 closedPoses.RemoveAt(index);
                 openPoses.RemoveAt(index);
             }
+            float pieceDoneness = piece.TryGetComponent(out CookablePiece cookedPiece) ? cookedPiece.Doneness : wholeDoneness; // また切るかけらの焼け具合
             DestroyPiece(piece);
 
             foreach (var (side, sign) in new[] { (result.UpperModel.transform, 1f), (result.LowerModel.transform, -1f) })
             {
                 side.SetParent(wholeRoot, true);
-                AddBody(side);
+                AddCookedBody(side, pieceDoneness);
                 halves.Add(side);
                 closedPoses.Add(new Pose(side.localPosition, side.localRotation));
                 openPoses.Add(OpenPoseAfterSlice(side, normal * sign, direction, plane.Point, BoardTop));
@@ -753,7 +787,7 @@ namespace Omamagoto.Kitchen
                 part.localRotation = lay * part.localRotation;
                 Bounds bounds = PutBottomOnOrigin(part, holder);
                 sizes.Add(bounds.size / Mathf.Max(wholeRoot.lossyScale.x, 1e-5f));
-                AddBody(holder);
+                AddCookedBody(holder, wholeDoneness);
                 halves.Add(holder);
             }
             Destroy(model.gameObject);
@@ -790,6 +824,8 @@ namespace Omamagoto.Kitchen
             var box = holder.gameObject.AddComponent<BoxCollider>();
             box.center = local.center;
             box.size = local.size;
+            // フライパンで焼ける（色が変わる）。2026-12-07：前は付いていなくて、フライパンに入れても焼けなかった
+            if (!holder.TryGetComponent(out CookablePiece _)) holder.gameObject.AddComponent<CookablePiece>();
             var body = holder.gameObject.AddComponent<Rigidbody>();
             body.mass = 0.05f;
             body.linearDamping = 0.5f;

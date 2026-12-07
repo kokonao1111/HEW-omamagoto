@@ -49,6 +49,17 @@ namespace Omamagoto.Kitchen
         /// <summary>元の場所にいるか</summary>
         public bool IsHome => state == State.Home;
 
+        /// <summary>
+        /// 入れ物を、置いてある所ごと動かす（マウスのテストで台の上を動かしたとき。2026-12-07）。
+        /// 振ったあとは、動かした先にもどる。振っている途中は動かさない
+        /// </summary>
+        public void MoveHome(Vector3 delta)
+        {
+            if (state != State.Home) return;
+            homePosition += delta;
+            transform.position = homePosition;
+        }
+
         /// <summary>今、振っているか</summary>
         public bool IsShaking => state == State.Shaking;
 

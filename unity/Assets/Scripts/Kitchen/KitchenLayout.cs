@@ -123,10 +123,31 @@ namespace Omamagoto.Kitchen
             // コンロの外：まな板の上・電子レンジの上（12-07。台のどこへでも置けるようにしたので、めりこまないように）
             bool onBoard = x >= BoardX && x <= BoardX + BoardWidth && y >= BoardY && y <= BoardY + BoardDepth;
             if (onBoard) return BoardThickness;
-            bool onMicrowave = x >= MicrowaveX && x <= MicrowaveX + MicrowaveWidth && y >= MicrowaveY && y <= MicrowaveY + MicrowaveDepth;
+            float mx = MicrowaveX + MicrowaveMovedMm.x, my = MicrowaveY + MicrowaveMovedMm.y;
+            // 扉が開いていれば、庫内（ターンテーブルの上）に入れる（12-07）
+            bool inCavity = MicrowaveDoorOpen && x >= mx + CavityLeftMm && x <= mx + CavityRightMm && y >= my && y <= my + CavityBackMm;
+            if (inCavity) return TurntableTopZ;
+            bool onMicrowave = x >= mx && x <= mx + MicrowaveWidth && y >= my && y <= my + MicrowaveDepth;
             if (onMicrowave) return MicrowaveHeight;
+            // 皿の上（料理をのせる面。12-07）
+            if (Distance(x, y, PlateX + PlateWidth / 2 + PlateMovedMm.x, PlateY + PlateDepth / 2 + PlateMovedMm.y) < PlateRadiusMm) return PlateFloorMm;
             return 0;
         }
+
+        /// <summary>皿の半径・料理をのせる面の高さ（mm。KitchenToolBuilder の皿の形）</summary>
+        public const float PlateRadiusMm = 76, PlateFloorMm = 4.6f;
+
+        /// <summary>
+        /// 電子レンジ・皿を、マウスのテストで動かした分（mm。横・奥行き）。上の高さの計算が、動かした先を使う（2026-12-07。中間発表用）。
+        /// 本物のキッチン台では、電子レンジ・皿は決まった所に置くので、0 のまま
+        /// </summary>
+        public static Vector2 MicrowaveMovedMm, PlateMovedMm;
+
+        /// <summary>電子レンジの庫内（電子レンジの左手前から。mm。KitchenMicrowaveBuilder と同じ）と、ターンテーブルの上面の高さ</summary>
+        public const float CavityLeftMm = 16, CavityRightMm = MicrowaveWidth - 54, CavityBackMm = MicrowaveDepth - 20, TurntableTopZ = 71;
+
+        /// <summary>電子レンジの扉が開いているか（MicrowaveDoorView が入れる）。開いていれば、庫内に物を入れられる</summary>
+        public static bool MicrowaveDoorOpen;
 
         /// <summary>コンロのあたりの位置 u・v で、台の上におさまる範囲（u：台の左はし〜右はし、v：台の手前〜奥）</summary>
         public static Vector2 ClampToTable(float u, float v)
