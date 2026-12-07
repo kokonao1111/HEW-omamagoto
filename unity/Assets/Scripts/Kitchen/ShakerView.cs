@@ -71,7 +71,11 @@ namespace Omamagoto.Kitchen
             homePosition = transform.position;
             homeRotation = transform.rotation;
             grains = KitchenParticles.CreateGrains(transform, grainMaterial, new Vector3(0, mouthHeight, 0));
+            // 中身（粒）を、振る・かたむける・横に動かすと、本物のように動かす（12-07）
+            if (!TryGetComponent(out contents)) contents = gameObject.AddComponent<ShakerContents>();
         }
+
+        ShakerContents contents;
 
         void OnEnable()
         {
@@ -94,6 +98,7 @@ namespace Omamagoto.Kitchen
 
         void HandleReset(ScreenEvent e)
         {
+            if (contents != null) contents.Refill(); // 中身を元の量に
             Flight.Stop(gameObject);
             state = State.Home;
             shakeLeft = 0;
