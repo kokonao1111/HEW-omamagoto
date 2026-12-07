@@ -98,7 +98,8 @@ namespace Omamagoto.Testing
             Add("包丁で切る（当てた向きで切れる）", "横に切る", () => keyboard.CutWithKnife(0));
             Add("包丁で切る（当てた向きで切れる）", "ななめに切る", () => keyboard.CutWithKnife(45));
 
-            if (vegetables != null) Add("まな板", "野菜をかえる（B）", vegetables.NextBoardVegetable);
+            if (vegetables != null) Add("まな板", "野菜を出す（B）", vegetables.NextBoardVegetable); // 12-07：かえる → 出す
+            if (vegetables != null) Add("まな板", "野菜を減らす（X）", vegetables.RemoveLastVegetable); // 12-07
             Add("まな板", "フライパンへ（A）", keyboard.AddToPan);
             // 包丁を野菜に当てないので、振っても切れない（本番で、包丁が野菜からはなれた所で振ったとき）
             Add("まな板", "包丁を振るだけ（K）", keyboard.Swing);
@@ -198,8 +199,11 @@ namespace Omamagoto.Testing
             {
                 // 今まな板に出ている野菜（カメラから届いた物もふくむ。前はボタンの道具が覚えている野菜を出していて、画面とちがった）
                 if (board == null) board = FindFirstObjectByType<Kitchen.BoardVegetableView>();
-                string shown = board != null ? board.Item : vegetables != null ? vegetables.BoardVegetable : null;
-                return $"{group}（今のせている野菜：{shown ?? "なし"}）";
+                // 12-07：まな板には何個でも置ける。ここに出すのは、C キー・包丁で切れる野菜（最後に置いた・さわった野菜）
+                string shown = board != null
+                    ? (board.Root != null && board.Root.childCount > 0 && !board.IsCut ? board.Item : null)
+                    : vegetables != null ? vegetables.BoardVegetable : null;
+                return $"{group}（切れる野菜：{shown ?? "なし"}）";
             }
             if (group == "コンロの野菜" && vegetables != null) return $"{group}（{(vegetables.IsTesting ? "テスト中・ドラッグで動かす・右クリックで消す" : "止まっている")}）";
             if (group == "そのほか") return $"{group}（扉：{(keyboard.DoorOpen ? "開いている" : "閉まっている")}）";

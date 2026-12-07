@@ -34,7 +34,8 @@ namespace Omamagoto.Testing
     public class VegetableTestSender : MonoBehaviour
     {
         /// <summary>出せる野菜の名前（items の item。Art/Models/Food の 8 種類）</summary>
-        public static readonly string[] Kinds = { "pepper", "broccoli", "carrot", "eggplant", "onion", "corn", "chili", "napa_cabbage" };
+        // 12-07：napa_cabbage（白菜。本物の大きさ）→ lettuce（レタス。白菜のモデルを、おもちゃの大きさ 0.5 倍で出す。カメラと同じ名前）
+        public static readonly string[] Kinds = { "pepper", "broccoli", "carrot", "eggplant", "onion", "corn", "chili", "lettuce" };
 
         [Tooltip("つかめる距離（画面のピクセル）")]
         [SerializeField] float pickPixels = 70;
@@ -55,7 +56,7 @@ namespace Omamagoto.Testing
         bool testing;
         int dragging = -1;
         int nextKind = 2;
-        int boardKind;
+        int boardKind = -1; // 野菜を出す（B）で、はじめはピーマン（Kinds[0]）
         float lastSent = -999;
         GUIStyle textStyle;
 
@@ -77,6 +78,8 @@ namespace Omamagoto.Testing
         // 2026-12-07 ユーザー「最初からカーソルで動かす前提で」：再生したときから、マウスで動かせる（自動のデモは流さない）
         void Start()
         {
+            // 最初は、まな板にも何も出さない（12-07 ユーザー「最初は野菜が何もなくて」）。まな板の部品が Start で出すので、次のフレームで消す
+            clearBoardNextFrame = testingAtStart;
             // 動かした電子レンジ・皿の位置の、はじめの位置（動いた分を KitchenLayout に知らせる）
             KitchenLayout.MicrowaveMovedMm = Vector2.zero;
             KitchenLayout.PlateMovedMm = Vector2.zero;
@@ -89,10 +92,27 @@ namespace Omamagoto.Testing
         }
 
         Vector3 microwaveStart, plateStart;
+        bool clearBoardNextFrame;
 
-        void OnEnable() => GetComponent<EventRouter>().OnItems += HandleItemsFromOthers;
+        /// <summary>リセット：マウスのテスト中は、何もない状態にもどす（まな板の部品がリセットで野菜を出し直すので、次のフレームで消す）</summary>
+        void HandleResetForTesting(ScreenEvent e)
+        {
+            if (!testing) return;
+            items.Clear();
+            clearBoardNextFrame = true;
+        }
 
-        void OnDisable() => GetComponent<EventRouter>().OnItems -= HandleItemsFromOthers;
+        void OnEnable()
+        {
+            GetComponent<EventRouter>().OnItems += HandleItemsFromOthers;
+            GetComponent<EventRouter>().OnReset += HandleResetForTesting;
+        }
+
+        void OnDisable()
+        {
+            GetComponent<EventRouter>().OnItems -= HandleItemsFromOthers;
+            GetComponent<EventRouter>().OnReset -= HandleResetForTesting;
+        }
 
         /// <summary>
         /// カメラ（マウスではない所）から、コンロの野菜の位置が届いた：本番なので、マウスで動かすのをやめる
@@ -115,9 +135,16 @@ namespace Omamagoto.Testing
         {
             // 再生中にスクリプトを読み直すと、ふつうのクラス（LocalEventSender）は空になる。そのときは作り直す（2026-12-01）
             if (sender == null) sender = new LocalEventSender("mouse", GetComponent<EventRouter>());
+            if (clearBoardNextFrame)
+            {
+                clearBoardNextFrame = false;
+                if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+                if (board != null) board.RemoveWhole();
+            }
             var keyboard = Keyboard.current;
             if (keyboard != null && keyboard.vKey.wasPressedThisFrame) SetTesting(!testing);
             if (keyboard != null && keyboard.bKey.wasPressedThisFrame) NextBoardVegetable();
+            if (keyboard != null && keyboard.xKey.wasPressedThisFrame) RemoveLastVegetable();
             knobBusy = HandleKnobMouse(); // コンロのつまみは、テスト中でなくても、マウスで回せる
             if (!testing) return;
 
@@ -135,13 +162,125 @@ namespace Omamagoto.Testing
         /// <summary>まな板の野菜を、次の種類にかえる（B キー・テストのボタン）</summary>
         public void NextBoardVegetable()
         {
+            // 2026-12-07 ユーザー「野菜をかえる、じゃなくて、野菜を出すにして」：前の野菜は取りかえずに残し、
+            // まな板の空いている所に、次の種類の野菜を 1 つ出す（ピーマン → ブロッコリー → にんじん …）
             if (demo != null) demo.StopByUser();
             boardKind = (boardKind + 1) % Kinds.Length;
-            sender.VegetablePosition(Kinds[boardKind], 0.5f, 0.5f, 0);
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+
+            // 今の丸ごとの野菜・かけらは残す（まな板の野菜は 1 つだけなので、今のは、その場で動かせる野菜にする）
+            bool hadWhole = board != null && board.Item != null && !board.IsCut && board.Root != null && board.Root.childCount > 0;
+            string oldItem = hadWhole ? board.Item : null;
+            Vector3 oldPosition = hadWhole ? board.Root.position : default;
+            float oldDoneness = hadWhole ? board.WholeDoneness : 0;
+            if (board != null && board.IsCut) board.ReleasePieces();
+
+            Vector2 spot = FreeBoardSpot(hadWhole ? (Vector3?)oldPosition : null);
+            float u = (spot.x * 1000 - KitchenLayout.BoardX) / KitchenLayout.BoardWidth;
+            float depthRatio = (spot.y * 1000 - KitchenLayout.BoardY) / KitchenLayout.BoardDepth;
+            sender.VegetablePosition(Kinds[boardKind], u, KitchenLayout.BoardYFromFront ? depthRatio : 1 - depthRatio, 0);
+
+            if (hadWhole && sender != null)
+            {
+                var aside = new SeenItem
+                {
+                    Item = oldItem,
+                    X = (oldPosition.x * 1000 - KitchenLayout.StoveX) / KitchenLayout.StoveWidth,
+                    Y = oldPosition.z * 1000 / (KitchenLayout.StoveY + KitchenLayout.StoveDepth),
+                };
+                items.Add(aside);
+                if (oldDoneness > 0) pendingDoneness.Add((KitchenLayout.StoveAreaToWorld(aside.X, aside.Y), oldDoneness, Time.time + 1f));
+                if (testing)
+                {
+                    sender.Items("stove", items.ToArray());
+                    lastSent = Time.time;
+                }
+            }
+        }
+
+        /// <summary>
+        /// まな板の上の、ほかの野菜（コンロの野菜・前の丸ごと・かけら）と重ならない所（m。横・奥行き）。
+        /// 真ん中から順に、まな板の上の何か所かをためして、空いている所。なければ真ん中
+        /// </summary>
+        Vector2 FreeBoardSpot(Vector3? oldWhole)
+        {
+            const float radius = 0.035f;
+            var obstacles = ShakerFeet(null);
+            foreach (var other in items)
+            {
+                Vector3 o = ShownPosition(other);
+                obstacles.Add(Foot.Circle(new Vector2(o.x, o.z), 0.03f));
+            }
+            if (oldWhole.HasValue) obstacles.Add(Foot.Circle(new Vector2(oldWhole.Value.x, oldWhole.Value.z), 0.04f));
+            foreach (var piece in FindObjectsByType<CookablePiece>(FindObjectsSortMode.None))
+            {
+                if (piece.GetComponentInParent<StoveItemsView>() != null) continue;
+                if (board != null && piece.transform == board.Root) continue;
+                if (TryBounds(piece.transform, out Bounds b)) obstacles.Add(Foot.FromBounds(b, rect: false));
+            }
+            float left = (KitchenLayout.BoardX + 40) / 1000f, right = (KitchenLayout.BoardX + KitchenLayout.BoardWidth - 40) / 1000f;
+            float front = (KitchenLayout.BoardY + 40) / 1000f, back = (KitchenLayout.BoardY + KitchenLayout.BoardDepth - 40) / 1000f;
+            Vector2 center = new Vector2((left + right) / 2, (front + back) / 2);
+            var candidates = new List<Vector2> { center };
+            for (int row = 0; row < 3; row++)
+                for (int column = 0; column < 4; column++)
+                    candidates.Add(new Vector2(Mathf.Lerp(left, right, column / 3f), Mathf.Lerp(front, back, row / 2f)));
+            foreach (var candidate in candidates)
+            {
+                var foot = Foot.Circle(candidate, radius);
+                bool free = true;
+                foreach (var obstacle in obstacles)
+                {
+                    if (Separation(foot, obstacle).sqrMagnitude > 1e-10f)
+                    {
+                        free = false;
+                        break;
+                    }
+                }
+                if (free) return candidate;
+            }
+            return center;
+        }
+
+        /// <summary>
+        /// 野菜を減らす（X キー・テストのボタン。12-07 ユーザー「逆に野菜を減らすのも」）。新しく出したほうから 1 つ消す：
+        /// まな板の丸ごとの野菜 → コンロの野菜（あとから出した物）→ 切ったかけら
+        /// </summary>
+        public void RemoveLastVegetable()
+        {
+            if (demo != null) demo.StopByUser();
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (board != null && !board.IsCut && board.Root != null && board.Root.childCount > 0)
+            {
+                board.RemoveWhole();
+                return;
+            }
+            if (items.Count > 0)
+            {
+                items.RemoveAt(items.Count - 1);
+                if (testing && sender != null)
+                {
+                    sender.Items("stove", items.ToArray());
+                    lastSent = Time.time;
+                }
+                return;
+            }
+            if (board != null) board.RemoveLastPiece();
+        }
+
+        /// <summary>切ったかけらを消す（フライパンの中の物からも外す）</summary>
+        void RemovePiece(Rigidbody piece)
+        {
+            if (piece == null) return;
+            if (pan == null) pan = FindAnyObjectByType<PanView>();
+            if (pan != null && piece.TryGetComponent(out CookablePiece cookable)) pan.Forget(cookable);
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (board != null && board.RemovePiece(piece.transform)) return;
+            Destroy(piece.gameObject);
         }
 
         /// <summary>今まな板に出している野菜の名前</summary>
-        public string BoardVegetable => Kinds[boardKind];
+        public string BoardVegetable => boardKind >= 0 ? Kinds[boardKind] : null;
 
         /// <summary>コンロの野菜のテストを始める / やめる（V キー・テストのボタン）</summary>
         public void ToggleTesting() => SetTesting(!testing);
@@ -159,10 +298,7 @@ namespace Omamagoto.Testing
                 return;
             }
             if (demo != null) demo.StopByUser();
-            // はじめに 2 つ出す
-            // ピーマンはコンロの左手前、ブロッコリーはまな板とコンロのあいだ（12-07：前の右手前は、フライパンの柄の真下で、柄がめりこんで見えた）
-            items.Add(new SeenItem { Item = "pepper", X = 0.15f, Y = 0.1f });
-            items.Add(new SeenItem { Item = "broccoli", X = -0.25f, Y = 0.3f });
+            // はじめは何も出さない（12-07 ユーザー「最初は野菜が何もなくて」）。野菜は「野菜を出す（B）」・N キーで出す
             nextKind = 2;
             lastSent = -999;
         }
@@ -256,8 +392,14 @@ namespace Omamagoto.Testing
             }
             if (mouse.rightButton.wasPressedThisFrame)
             {
-                int index = Nearest(camera, pointer);
-                if (index >= 0) items.RemoveAt(index);
+                // 右クリック：いちばん近い野菜を消す（コンロの野菜・まな板の野菜・切ったかけら。12-07 から全部）
+                int index = Nearest(camera, pointer, out float stoveDistance);
+                float boardDistance = BoardVegetableDistance(camera, pointer);
+                float pieceDistance = NearestPieceDistance(camera, pointer, out Rigidbody nearPiece);
+                float pick = PickRadius;
+                if (pieceDistance < pick && pieceDistance < stoveDistance && pieceDistance < boardDistance) RemovePiece(nearPiece);
+                else if (boardDistance < pick && boardDistance < stoveDistance) board.RemoveWhole();
+                else if (index >= 0) items.RemoveAt(index);
                 dragging = -1;
             }
 
@@ -1109,7 +1251,7 @@ namespace Omamagoto.Testing
                 textStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
                 textStyle.normal.textColor = Color.white;
             }
-            const string help = "野菜のテスト：左ドラッグで動かす（まな板の野菜・切ったかけらも）・右クリックで消す・N でふやす・V で終わる（まな板：B でかえる・C で切る・A で入れる）\n" +
+            const string help = "野菜のテスト：B で野菜を出す・X で減らす・左ドラッグで動かす・右クリックで消す・N でコンロの手前に出す・V で終わる（C で切る・A で入れる）\n" +
                 "フライパン：左ドラッグで持つ・持ったままホイールで傾ける・すばやく左右に振ると中が跳ねる　皿・塩・こしょう・電子レンジも動かせる　電子レンジの扉はつかんで引く　つまみは回す";
             var area = new Rect(8, Screen.height - 56, 960, 48);
             GUI.Box(area, GUIContent.none);

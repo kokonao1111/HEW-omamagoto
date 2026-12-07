@@ -356,6 +356,32 @@ namespace Omamagoto.Kitchen
             wholeDoneness = 0;
         }
 
+        /// <summary>まな板で切ったかけら（まな板の上・フライパン・皿・残したかけら）を 1 つ消す（マウスのテストで「減らす」。12-07）。消せたら true</summary>
+        public bool RemovePiece(Transform piece)
+        {
+            if (piece == null) return false;
+            int index = halves.IndexOf(piece);
+            if (index >= 0)
+            {
+                halves.RemoveAt(index);
+                if (index < closedPoses.Count) closedPoses.RemoveAt(index);
+                if (index < openPoses.Count) openPoses.RemoveAt(index);
+            }
+            else if (!flying.Remove(piece)) return false;
+            DestroyPiece(piece);
+            return true;
+        }
+
+        /// <summary>まな板で切ったかけらを、新しいほうから 1 つ消す。なければ false</summary>
+        public bool RemoveLastPiece()
+        {
+            for (int i = flying.Count - 1; i >= 0; i--)
+                if (flying[i] != null) return RemovePiece(flying[i]);
+            for (int i = halves.Count - 1; i >= 0; i--)
+                if (halves[i] != null) return RemovePiece(halves[i]);
+            return false;
+        }
+
         void HandleReset(ScreenEvent e)
         {
             targetPosition = KitchenLayout.BoardCenter;
