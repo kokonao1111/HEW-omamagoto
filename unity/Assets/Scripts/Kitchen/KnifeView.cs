@@ -90,6 +90,20 @@ namespace Omamagoto.Kitchen
 
         float Scale => sizeScale / 1000f; // mm → m（おもちゃの大きさに合わせた分も入れる）
 
+        /// <summary>
+        /// 位置 p の下にある物の上面の高さ（mm）。まな板の上 → まな板、フライパンの上 → ふち、ガステーブルの上 → 天板、ほか → 台。
+        /// 包丁がまな板の外へ出ても、物にめりこまないように使う
+        /// </summary>
+        static float SurfaceUnderMm(Vector3 p)
+        {
+            float x = p.x * 1000, y = p.z * 1000;
+            bool onBoard = x >= KitchenLayout.BoardX && x <= KitchenLayout.BoardX + KitchenLayout.BoardWidth
+                        && y >= KitchenLayout.BoardY && y <= KitchenLayout.BoardY + KitchenLayout.BoardDepth;
+            Vector2 pan = KitchenLayout.PanCenterMm;
+            if (Vector2.Distance(new Vector2(x, y), pan) <= KitchenLayout.PanRadius + 5) return KitchenLayout.PanRimZ;
+            return Mathf.Max(onBoard ? KitchenLayout.BoardThickness : 0, KitchenLayout.StoveSurfaceZ(x, y));
+        }
+
         // ---------------- イベント ----------------
 
         void HandlePosition(ScreenEvent e)
@@ -108,6 +122,8 @@ namespace Omamagoto.Kitchen
             Vector3 direction = tip - grip;
 
             targetPosition = (tip + grip) / 2;
+            // 包丁の下にある物の上に出す（まな板の外のコンロの上で見つかったとき、まな板の高さのままだとコンロにめりこんだ。12-07）
+            targetPosition.y = SurfaceUnderMm(targetPosition) / 1000f;
             targetYaw = -Mathf.Atan2(direction.z, direction.x) * Mathf.Rad2Deg; // 包丁の +X を、柄 → 刃先 に向ける
 
             hideTimer = -1;

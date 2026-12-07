@@ -75,11 +75,29 @@ namespace Omamagoto.Editor
             if (HideCarrot) HideObjects(root, "Carrot");
 
             KitchenLightingSetup.Apply();
+            AllowMoving(root, "Plate", "Microwave");
 
             AssetDatabase.SaveAssets();
             EditorSceneManager.MarkSceneDirty(root.gameObject.scene);
             Selection.activeGameObject = root.gameObject;
             Debug.Log("[キッチン] 作り直しました。シーンを保存してください");
+        }
+
+        /// <summary>
+        /// 再生中にマウスで動かす物（皿・電子レンジ）から、「描画をまとめる（BatchingStatic）」の印を外す（2026-12-07。中間発表用）。
+        /// この印があると、Unity が描画をまとめてしまい、動かしても見た目が元の場所に残る。ほかの static の印（光の計算など）は残す
+        /// </summary>
+        static void AllowMoving(Transform root, params string[] names)
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (System.Array.IndexOf(names, t.name) < 0) continue;
+                foreach (var part in t.GetComponentsInChildren<Transform>(true))
+                {
+                    var flags = GameObjectUtility.GetStaticEditorFlags(part.gameObject);
+                    GameObjectUtility.SetStaticEditorFlags(part.gameObject, flags & ~StaticEditorFlags.BatchingStatic);
+                }
+            }
         }
 
         /// <summary>電子レンジの扉（door で開く・閉まる）</summary>
@@ -96,10 +114,11 @@ namespace Omamagoto.Editor
             SetFields(view,
                 ("router", router),
                 ("flameMaterial", KitchenMaterials.GasFlame),
+                ("coreMaterial", KitchenMaterials.GasFlameCore),
                 ("knob", stove.Knob));
 
-            // 火の強さの表示（弱火・中火・強火）と、火の音
-            SetFields(stove.Burner.gameObject.AddComponent<FireLevelHud>(), ("burner", view));
+            // 火の音。火の強さの文字の表示（FireLevelHud「弱火・中火・強火」）は、2026-12-07 にユーザー「この表記いらない」で付けないことにした
+            // （部品は残してある。戻すなら、ここで AddComponent<FireLevelHud>() して burner を入れる）
             SetFields(stove.Burner.gameObject.AddComponent<FireSound>(), ("burner", view));
             return view;
         }

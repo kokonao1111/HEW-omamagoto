@@ -49,6 +49,17 @@ namespace Omamagoto.Kitchen
         /// <summary>元の場所にいるか</summary>
         public bool IsHome => state == State.Home;
 
+        /// <summary>
+        /// 入れ物を、置いてある所ごと動かす（マウスのテストで台の上を動かしたとき。2026-12-07）。
+        /// 振ったあとは、動かした先にもどる。振っている途中は動かさない
+        /// </summary>
+        public void MoveHome(Vector3 delta)
+        {
+            if (state != State.Home) return;
+            homePosition += delta;
+            transform.position = homePosition;
+        }
+
         /// <summary>今、振っているか</summary>
         public bool IsShaking => state == State.Shaking;
 
@@ -60,7 +71,11 @@ namespace Omamagoto.Kitchen
             homePosition = transform.position;
             homeRotation = transform.rotation;
             grains = KitchenParticles.CreateGrains(transform, grainMaterial, new Vector3(0, mouthHeight, 0));
+            // 中身（粒）を、振る・かたむける・横に動かすと、本物のように動かす（12-07）
+            if (!TryGetComponent(out contents)) contents = gameObject.AddComponent<ShakerContents>();
         }
+
+        ShakerContents contents;
 
         void OnEnable()
         {
@@ -83,6 +98,7 @@ namespace Omamagoto.Kitchen
 
         void HandleReset(ScreenEvent e)
         {
+            if (contents != null) contents.Refill(); // 中身を元の量に
             Flight.Stop(gameObject);
             state = State.Home;
             shakeLeft = 0;

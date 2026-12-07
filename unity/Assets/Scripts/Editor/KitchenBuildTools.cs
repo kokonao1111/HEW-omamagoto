@@ -144,6 +144,13 @@ namespace Omamagoto.Editor
             if (existing != null)
             {
                 EditorUtility.CopySerialized(mesh, existing);
+                // 2026-12-07：中身を書きかえただけだと、描画用のデータ（グラフィックボードの中）が古い形のまま残り、
+                // 形を変えた部品が前の形で描かれた（電子レンジの左のかべが、前の本体の大きな箱で描かれ、庫内をふさいだ）。
+                // 頂点を入れ直して、送り直させる
+                Bounds bounds = existing.bounds;
+                existing.vertices = existing.vertices;
+                existing.bounds = bounds;
+                EditorUtility.SetDirty(existing);
                 return existing;
             }
             AssetDatabase.CreateAsset(mesh, path);

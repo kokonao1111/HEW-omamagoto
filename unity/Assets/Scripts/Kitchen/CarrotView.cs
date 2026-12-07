@@ -166,7 +166,7 @@ namespace Omamagoto.Kitchen
             reportedOnBoard = Mathf.Max(0, reportedOnBoard - count);
 
             // 行き先に近いピースから飛ばす
-            Vector3 destination = toPlate ? KitchenLayout.PlateCenter : pan.transform.position;
+            Vector3 destination = toPlate ? pan.PlateCenter : pan.transform.position;
             var chosen = onBoard.OrderBy(piece => Vector3.Distance(piece.transform.position, destination)).Take(moveCount).ToList();
             for (int i = 0; i < chosen.Count; i++)
             {

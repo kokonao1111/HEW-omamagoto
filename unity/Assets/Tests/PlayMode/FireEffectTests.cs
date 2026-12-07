@@ -20,6 +20,7 @@ namespace Omamagoto.Tests
         [SetUp]
         public void SetUp()
         {
+            FireLevelHud.ShowOnScreen = true; // ふだんは出さない表示なので、テストのあいだだけ出す
             routerObject = new GameObject("Router");
             var router = routerObject.AddComponent<EventRouter>();
             sender = new LocalEventSender("test", router);
@@ -37,6 +38,7 @@ namespace Omamagoto.Tests
         [TearDown]
         public void TearDown()
         {
+            FireLevelHud.ShowOnScreen = false;
             Object.Destroy(burner.gameObject);
             Object.Destroy(routerObject);
         }

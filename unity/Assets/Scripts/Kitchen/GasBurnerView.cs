@@ -14,44 +14,53 @@ namespace Omamagoto.Kitchen
     /// - 火がついた瞬間は、炎と光がボッと大きくなってから、元の大きさにもどる
     /// - reset：火を消す
     ///
-    /// 炎は、炎口ごとに「十字に組んだ 2 枚の板」に炎の画像を貼ったもの。少しずつゆらす。
+    /// 炎は、炎口ごとに立体の「円すいの膜」を 2 つ重ねる（2026-12-07）：小さくくっきりした明るい青の内炎と、ほとんど透明な外炎。
+    /// 本物のガスの炎は、燃えている所がうすい円すいの膜で、ふちほど明るく見えるので、Assets/Shaders/GasFlameCone.shader でそう描く。
+    /// 前は「十字に組んだ 2 枚の板」に絵を描いていて、板の形が見えて作り物っぽかった。火の強さは _GasFlameStrength でシェーダーに渡す。
     /// 炎の長さは、いつものカメラの角度でもフライパンのまわりから見えるように、本物より長くしてある。
-    /// 火の強さの表示（FireLevelHud）と音（FireSound）は、Ignited・LevelChanged を聞いて動く。
+    /// 火の音（FireSound）は、Ignited・LevelChanged を聞いて動く（火の強さの文字の表示 FireLevelHud は、12-07 から付けていない）。
     /// このコンポーネントは、バーナーの真ん中（天板の上面）に置く。
     /// </summary>
     public class GasBurnerView : MonoBehaviour
     {
         [SerializeField] EventRouter router;
+        [Tooltip("外炎（大きく、ほとんど透明な膜）")]
         [SerializeField] Material flameMaterial;
+        [Tooltip("内炎（小さくくっきりした、明るい青）")]
+        [SerializeField] Material coreMaterial;
         [Tooltip("前のつまみ（回す所。前から見て Z のまわりに回す）")]
         [SerializeField] Transform knob;
 
+        // 炎の形の値（2026-12-07）。シーンに保存しない（Inspector に出さない）で、ここで決める。
+        // 前は SerializeField だったので、「キッチンを作り直す」をしないと、シーンに残った古い値（太さ 3.6 mm など）のままになり、
+        // 炎が細い粒の列に見えた。
+        // 本物のガスコンロ：炎口ごとに、くっきりした明るい青の内炎と、うすい青紫の外炎。外炎はとなりどうし重なって、
+        // 輪のようにつながって見える。炎口から外へななめ上に出て、先は上へ曲がる（熱い気体は上へ行く）。
+        /// <summary>火の強さ 0〜3 ごとの、炎の長さ（mm。フライパンがないとき。フライパンがあれば、底に当たって横へ広がる）</summary>
+        static readonly float[] FlameLengthMm = { 0, 9, 17, 40 };  // 強火は大きく（12-07 ユーザー「強火もっと強くしていい」）
+        /// <summary>外炎のいちばん太い所の太さ（mm）。炎口の間かく（約 7.4 mm）より少し太くして、となりと重ねる</summary>
+        const float FlameWidthMm = 8.5f;  // 12-07 その 2：となりと大きく重ねて、1 本ずつではなく帯に見えるように
+        /// <summary>内炎の長さ・太さ（外炎に対する割合）</summary>
+        static readonly Vector2 CoreRatio = new Vector2(0.28f, 0.42f);  // 内炎は小さく、くっきり（外炎の 3 割くらい）
+        /// <summary>炎が出る向き（度。0 なら真横、90 なら真上）。先はシェーダーで、さらに上へ曲がる</summary>
+        const float FlameUpAngle = 40;
+        /// <summary>火の強さ 0〜3 ごとの、フライパンのふちの外へはみ出す炎の長さ（mm）。フライパンが五徳にのっているときだけ</summary>
+        static readonly float[] SideFlameLengthMm = { 0, 0, 5, 24 };
+        /// <summary>フライパンのふちの外へはみ出す炎の太さ（mm）</summary>
+        const float SideFlameWidthMm = 9f;
+
         [Header("炎")]
-        [Tooltip("火の強さ 0〜3 ごとの、炎の長さ（mm）。見やすいように、本物より長くしてある")]
-        [SerializeField] float[] flameLengthMm = { 0, 12, 24, 42 };
-        [Tooltip("炎の太さ（mm）")]
-        [SerializeField] float flameWidthMm = 3.6f;
-        [Tooltip("炎が上を向く角度（度）。0 なら真横に出る")]
-        [SerializeField] float flameUpAngle = 25;
         [Tooltip("火の強さが変わるときの速さ（秒）")]
         [SerializeField] float changeSeconds = 0.15f;
-
-        [Header("フライパンの横に上がる炎（中火・強火）")]
-        [Tooltip("火の強さ 0〜3 ごとの、フライパンの横をなめるように上がる炎の長さ（mm）。弱火では出さない")]
-        [SerializeField] float[] sideFlameLengthMm = { 0, 0, 16, 36 };
-        [Tooltip("フライパンの横の炎の太さ（mm）")]
-        [SerializeField] float sideFlameWidthMm = 10f;
 
         [Header("火がつく瞬間（ボッ）")]
         [Tooltip("火がついた瞬間に、炎と光が何倍まで大きくなるか")]
         [SerializeField] float ignitionBoost = 1.8f;
         [Tooltip("大きくなった炎が、元の大きさにもどるまでの時間（秒）")]
         [SerializeField] float ignitionSeconds = 0.5f;
-        [Header("光")]
-        [Tooltip("強火のときの、炎の光の強さ")]
-        [SerializeField] float lightIntensity = 0.012f;
-        [Tooltip("炎の光が届く距離（m）")]
-        [SerializeField] float lightRange = 0.35f;
+        // 炎の光（12-07：前の 0.012・0.35 は、フライパンの下が白い光の円になった。シーンに保存しない）
+        const float LightIntensity = 0.009f;
+        const float LightRange = 0.22f;
 
         [Header("つまみ")]
         [Tooltip("つまみが回りきるまでの時間（秒）")]
@@ -63,6 +72,14 @@ namespace Omamagoto.Kitchen
         const float SideFlameRadiusMm = 82;
         const float SideFlameTiltDegrees = 24;
         static float SideFlameHeightMm => KitchenLayout.TrivetTopZ - KitchenLayout.StoveTopZ + 8;
+
+        static readonly int StrengthId = Shader.PropertyToID("_GasFlameStrength");
+        static readonly int PanCenterId = Shader.PropertyToID("_GasPanCenter");
+        static readonly int PanUpId = Shader.PropertyToID("_GasPanUp");
+        static readonly int PanOnId = Shader.PropertyToID("_GasPanOn");
+
+        Transform pan;        // フライパン（底の真ん中が原点）。炎をフライパンの形に沿って曲げるのに使う
+        bool panSearched;
 
         Transform[] flames;
         Transform[] sideFlames;
@@ -99,6 +116,7 @@ namespace Omamagoto.Kitchen
 
         void Awake()
         {
+            UseFlameMaterials();
             CreateFlames();
             CreateLight();
             Apply();
@@ -175,30 +193,104 @@ namespace Omamagoto.Kitchen
         /// <summary>つまみの今の角度（度。「消」＝3 時の向きから、前から見て右回り）</summary>
         public float KnobAngle => knobAngle;
 
+        /// <summary>前のつまみ（マウスで回すときに、画面の位置を見る）</summary>
+        public Transform Knob => knob;
+
         /// <summary>今の炎の大きさを、炎・光・つまみに映す</summary>
         void Apply()
         {
+            SendPanToShader();
             float boost = IgnitionScale;
-            float width = flameWidthMm * Mathf.Lerp(0.8f, 1.1f, Flame / 3);
-            ScaleFlames(flames, LengthAt(flameLengthMm, Flame) * boost, width, flickerSpeed: 9f);
-            ScaleFlames(sideFlames, LengthAt(sideFlameLengthMm, Flame) * boost, sideFlameWidthMm, flickerSpeed: 6f);
+            float strength = Mathf.Clamp01(Flame / 3);
+            // 強火ほど太く（勢いよくふくらむ）
+            float width = FlameWidthMm * Mathf.Lerp(0.85f, 1.45f, strength * strength);
+            ScaleFlames(flames, LengthAt(FlameLengthMm, Flame) * boost, width, flickerSpeed: 9f, uneven: false, strength);
+            // フライパンのふちの外へはみ出す炎は、フライパンが五徳にのっているときだけ（ないときに出すと、宙に青い粒が浮く）
+            ScaleFlames(sideFlames, LengthAt(SideFlameLengthMm, Flame) * boost * PanOnBurner(), SideFlameWidthMm * Mathf.Lerp(0.8f, 1.2f, strength),
+                flickerSpeed: 6f, uneven: true, strength);
 
-            flameLight.intensity = lightIntensity * Flame / 3 * boost * (0.9f + 0.1f * Mathf.PerlinNoise(Time.time * 12f, 0));
+            // 火の強さをシェーダーへ（ゆらぎの強さ・色が変わる）
+            Shader.SetGlobalFloat(StrengthId, Mathf.Clamp01(Flame / 3 * boost));
+
+            // 炎の光：ゆっくりした大きなゆらぎと、速い小さなゆらぎを重ねる（本物のガスの炎の明るさは、細かくちらつく）
+            float flicker = 0.88f + 0.08f * Mathf.PerlinNoise(Time.time * 3f, 0.3f) + 0.06f * Mathf.PerlinNoise(Time.time * 17f, 1.7f);
+            flameLight.intensity = LightIntensity * Flame / 3 * boost * flicker;
             flameLight.enabled = Flame > 0.01f;
 
             if (knob != null) knob.localRotation = Quaternion.Euler(0, 0, GasBurnerShape.KnobOffDegrees + GasBurnerShape.KnobTurnSign * knobAngle);
         }
 
+        /// <summary>
+        /// 炎の材質が、炎のシェーダー（GasFlameCone）でなければ、その場で作る（2026-12-07）。
+        /// 「キッチンを作り直す」をしていない古いシーンでも、新しい炎で見えるように
+        /// </summary>
+        void UseFlameMaterials()
+        {
+            if (!GasFlameLook.IsFlameMaterial(flameMaterial)) flameMaterial = GasFlameLook.Create("GasFlame (再生中に作った)", core: false) ?? flameMaterial;
+            if (!GasFlameLook.IsFlameMaterial(coreMaterial)) coreMaterial = GasFlameLook.Create("GasFlameCore (再生中に作った)", core: true) ?? coreMaterial;
+        }
+
+        /// <summary>
+        /// フライパンの位置と向きをシェーダーへ。炎がフライパンにめりこむ所は、シェーダーがフライパンの外側に沿って曲げる（2026-12-07）。
+        /// フライパンがないシーン（テストなど）では曲げない
+        /// </summary>
+        void SendPanToShader()
+        {
+            if (!panSearched)
+            {
+                panSearched = true;
+                var view = FindAnyObjectByType<PanView>();
+                if (view != null) pan = view.transform;
+            }
+            Shader.SetGlobalFloat(PanOnId, pan != null ? 1 : 0);
+            if (pan == null) return;
+            Shader.SetGlobalVector(PanCenterId, pan.position);
+            Shader.SetGlobalVector(PanUpId, pan.up);
+        }
+
+        /// <summary>フライパンが五徳の上にのっているか（1 = のっている、0 = ない。持ち上げると、だんだん 0）</summary>
+        float PanOnBurner()
+        {
+            if (pan == null) return 0;
+            float away = Vector3.Distance(pan.position, KitchenLayout.PanBottomCenter);
+            float tilt = Vector3.Angle(pan.up, Vector3.up);
+            return (1 - Mathf.Clamp01((away - 0.008f) / 0.02f)) * (1 - Mathf.Clamp01((tilt - 4) / 8));
+        }
+
         /// <summary>炎の長さ・太さ（mm）を、炎の 1 つずつに映す。1 つずつ、ちがう速さで少しゆれる</summary>
-        static void ScaleFlames(Transform[] ring, float lengthMm, float widthMm, float flickerSpeed)
+        static void ScaleFlames(Transform[] ring, float lengthMm, float widthMm, float flickerSpeed, bool uneven, float strength)
         {
             for (int i = 0; i < ring.Length; i++)
             {
-                float flicker = 0.85f + 0.3f * Mathf.PerlinNoise(Time.time * flickerSpeed, i * 1.7f);
+                // 炎口ごとに大きさが少しちがう（本物も、炎口ごとに少しちがう）。長さは、ほんの少しだけゆっくりゆれる
+                // 強火ほど、長さのゆれが大きく速い（勢いよく燃える）。弱火は落ち着いている
+                float speed = flickerSpeed * Mathf.Lerp(0.15f, 0.6f, strength);
+                float swing = Mathf.Lerp(0.1f, 0.45f, strength * strength);
+                float flicker = (0.85f + 0.3f * Hash01(i)) * (1 - swing / 2 + swing * Mathf.PerlinNoise(Time.time * speed, i * 0.37f));
+                if (!uneven)
+                {
+                    // 炎口の炎（12-07 その 2「均等で作り物っぽい」）：1 本ずつの長さを大きくばらつかせ（0.7〜1.25 倍）、
+                    // 輪のまわりを、となりどうしつながった波がゆっくり回る（ある所は高く、ある所は低く。時間で変わる）
+                    float a = 2 * Mathf.PI * i / ring.Length;
+                    float wave = Mathf.PerlinNoise(Mathf.Cos(a) * 1.3f + Time.time * Mathf.Lerp(0.2f, 0.7f, strength),
+                                                   Mathf.Sin(a) * 1.3f + Time.time * 0.23f);
+                    flicker *= (0.7f + 0.55f * Hash01(i + 300)) * Mathf.Lerp(0.6f, 1.3f, wave);
+                }
+                if (uneven)
+                {
+                    // フライパンの横から出る炎は、等間隔に均等には出ない。出たり引っこんだりして、長さもばらばら（12-07）。
+                    // 弱めの火ではところどころだけ、強火ほどたくさん顔を出す
+                    float peek = Mathf.PerlinNoise(Time.time * Mathf.Lerp(0.35f, 0.9f, strength) + i * 7.3f, i * 2.1f);
+                    float threshold = Mathf.Lerp(0.5f, 0.2f, strength);
+                    flicker *= Mathf.Clamp01((peek - threshold) / 0.3f) * (0.5f + 0.9f * Hash01(i + 100));
+                }
                 ring[i].localScale = new Vector3(widthMm, lengthMm * flicker, widthMm) / 1000f;
                 ring[i].gameObject.SetActive(lengthMm > 0.5f);
             }
         }
+
+        /// <summary>番号から決まる 0〜1 のばらつき（炎ごとの大きさのちがい）</summary>
+        static float Hash01(int i) => Mathf.Repeat(Mathf.Sin(i * 12.9898f + 78.233f) * 43758.5453f, 1f);
 
         /// <summary>火の強さ（0〜3 の小数）のときの、表の値。あいだの値は、となりの段からなめらかに決める</summary>
         static float LengthAt(float[] table, float level)
@@ -208,38 +300,97 @@ namespace Omamagoto.Kitchen
             return Mathf.Lerp(table[below], table[above], level - below);
         }
 
-        /// <summary>炎を 2 つの輪に置く：炎口の 1 つずつと、フライパンの横。炎の形（板）は Y の向きに長さ 1</summary>
+        /// <summary>炎を 2 つの輪に置く：炎口の 1 つずつと、フライパンの横。炎の形は Y の向きに長さ 1</summary>
         void CreateFlames()
         {
-            Mesh mesh = CrossedQuads();
-            flames = CreateFlameRing("Flame", mesh, GasBurnerShape.PortCount,
-                GasBurnerShape.PortRadius, GasBurnerShape.PortHeight, upAngle: flameUpAngle);
-            sideFlames = CreateFlameRing("SideFlame", mesh, SideFlameCount,
+            Mesh outer = LatheMesh("FlameOuter", OuterRadius);
+            Mesh inner = LatheMesh("FlameInner", InnerRadius);
+            flames = CreateFlameRing("Flame", outer, inner, GasBurnerShape.PortCount,
+                GasBurnerShape.PortRadius, GasBurnerShape.PortHeight, upAngle: FlameUpAngle);
+            sideFlames = CreateFlameRing("SideFlame", outer, inner, SideFlameCount,
                 SideFlameRadiusMm, SideFlameHeightMm, upAngle: 90 - SideFlameTiltDegrees);
         }
 
-        /// <summary>半径 radiusMm・高さ heightMm の輪に、外を向いた炎を count 個置く。upAngle は上を向く角度（0 なら真横、90 なら真上）</summary>
-        Transform[] CreateFlameRing(string name, Mesh mesh, int count, float radiusMm, float heightMm, float upAngle)
+        /// <summary>外炎の太さ（高さ 0〜1 での半径。太さ 1 のとき）：根もとは少し細く、3 割くらいの所がいちばん太く、先がとがる</summary>
+        static float OuterRadius(float y) => 0.5f * (0.5f + 0.5f * Mathf.SmoothStep(0, 1, y / 0.35f)) * Mathf.Sqrt(Mathf.Max(0, 1 - Mathf.Pow(y, 2.2f)));
+        // 12-07 その 2：先がとがった形（のこぎりの歯のように見えた）をやめて、先が丸い、ふくらんだ形にした（先はシェーダーでぼかして消す）
+
+        /// <summary>内炎の太さ：根もとから先へ、まっすぐ細くなる円すい</summary>
+        static float InnerRadius(float y) => 0.5f * (1 - y);
+
+        /// <summary>高さ 0〜1 の、まわりを回して作る形（Y の向きに長さ 1。uv.y が高さ）。先は 1 点に集める</summary>
+        static Mesh LatheMesh(string name, System.Func<float, float> radius)
+        {
+            const int segments = 18, rings = 12;
+            var vertices = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var triangles = new System.Collections.Generic.List<int>();
+            for (int r = 0; r <= rings; r++)
+            {
+                float y = (float)r / rings;
+                float rad = r == rings ? 0 : radius(y);
+                for (int s = 0; s <= segments; s++)
+                {
+                    float a = 2 * Mathf.PI * s / segments;
+                    vertices.Add(new Vector3(Mathf.Cos(a) * rad, y, Mathf.Sin(a) * rad));
+                    uvs.Add(new Vector2((float)s / segments, y));
+                }
+            }
+            for (int r = 0; r < rings; r++)
+            {
+                for (int s = 0; s < segments; s++)
+                {
+                    int a = r * (segments + 1) + s, b = a + segments + 1;
+                    triangles.AddRange(new[] { a, b, a + 1, a + 1, b, b + 1 });
+                }
+            }
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            // シェーダーで、フライパンに沿って形を曲げる（外へ広げる）ので、見えなくならないように、囲む箱を大きめにする
+            mesh.bounds = new Bounds(new Vector3(0, 0.5f, 0), Vector3.one * 30f);
+            return mesh;
+        }
+
+        /// <summary>半径 radiusMm・高さ heightMm の輪に、外を向いた炎（外炎＋内炎）を count 個置く。upAngle は上を向く角度（0 なら真横、90 なら真上）</summary>
+        Transform[] CreateFlameRing(string name, Mesh outerMesh, Mesh innerMesh, int count, float radiusMm, float heightMm, float upAngle)
         {
             var ring = new Transform[count];
             for (int i = 0; i < count; i++)
             {
-                float angle = 360f * i / count * Mathf.Deg2Rad;
+                // フライパンの横の炎は、等間隔にしない（少しずつずらす。12-07）
+                float jitter = name == "SideFlame" ? (Hash01(i + 50) - 0.5f) * 0.8f : 0f;
+                float angle = 360f * (i + jitter) / count * Mathf.Deg2Rad;
                 Vector3 outward = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
-                Vector3 direction = Vector3.Slerp(outward, Vector3.up, upAngle / 90f);
+                // 炎ごとに、上を向く角度と、横の向きを少しずつかえる（全部が同じ向きだと、作り物に見える。12-07 その 2）
+                float tilt = upAngle + (Hash01(i + 700) - 0.5f) * 14f;
+                Vector3 direction = Vector3.Slerp(outward, Vector3.up, tilt / 90f);
+                direction = Quaternion.AngleAxis((Hash01(i + 900) - 0.5f) * 12f, Vector3.up) * direction;
 
                 var flame = new GameObject($"{name} {i + 1}");
                 flame.transform.SetParent(transform, false);
                 flame.transform.localPosition = (outward * radiusMm + Vector3.up * heightMm) / 1000f;
                 flame.transform.localRotation = Quaternion.FromToRotation(Vector3.up, direction);
-                flame.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var meshRenderer = flame.AddComponent<MeshRenderer>();
-                meshRenderer.sharedMaterial = flameMaterial;
-                meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                meshRenderer.receiveShadows = false;
+                AddShape(flame.transform, "Outer", outerMesh, flameMaterial, Vector3.one);
+                if (coreMaterial != null) AddShape(flame.transform, "Inner", innerMesh, coreMaterial, new Vector3(CoreRatio.y, CoreRatio.x, CoreRatio.y));
                 ring[i] = flame.transform;
             }
             return ring;
+        }
+
+        /// <summary>炎の形（外炎・内炎）を 1 つ置く</summary>
+        static void AddShape(Transform parent, string name, Mesh mesh, Material material, Vector3 scale)
+        {
+            var shape = new GameObject(name);
+            shape.transform.SetParent(parent, false);
+            shape.transform.localScale = scale;
+            shape.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var meshRenderer = shape.AddComponent<MeshRenderer>();
+            meshRenderer.sharedMaterial = material;
+            meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            meshRenderer.receiveShadows = false;
         }
 
         /// <summary>炎の光：フライパンの底や五徳、天板が、青く照らされる</summary>
@@ -251,40 +402,8 @@ namespace Omamagoto.Kitchen
             flameLight = lightObject.AddComponent<Light>();
             flameLight.type = LightType.Point;
             flameLight.color = new Color(0.35f, 0.55f, 1f);
-            flameLight.range = lightRange;
+            flameLight.range = LightRange;
             flameLight.shadows = LightShadows.None;
-        }
-
-        /// <summary>十字に組んだ 2 枚の板（幅 1・長さ 1。根もとが原点で、+Y へのびる）。どこから見ても炎の形に見える</summary>
-        static Mesh CrossedQuads()
-        {
-            var vertices = new Vector3[8];
-            var uvs = new Vector2[8];
-            var normals = new Vector3[8];
-            for (int plane = 0; plane < 2; plane++)
-            {
-                Vector3 side = plane == 0 ? Vector3.right : Vector3.forward;
-                int v = plane * 4;
-                vertices[v + 0] = -side * 0.5f;
-                vertices[v + 1] = side * 0.5f;
-                vertices[v + 2] = side * 0.5f + Vector3.up;
-                vertices[v + 3] = -side * 0.5f + Vector3.up;
-                uvs[v + 0] = new Vector2(0, 0);
-                uvs[v + 1] = new Vector2(1, 0);
-                uvs[v + 2] = new Vector2(1, 1);
-                uvs[v + 3] = new Vector2(0, 1);
-                for (int k = 0; k < 4; k++) normals[v + k] = Vector3.Cross(side, Vector3.up);
-            }
-
-            // 表と裏の両方から見えるように、三角を両向きに入れる
-            int[] triangles =
-            {
-                0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3,
-                4, 6, 5, 4, 7, 6, 4, 5, 6, 4, 6, 7,
-            };
-            var mesh = new Mesh { name = "Flame", vertices = vertices, uv = uvs, normals = normals, triangles = triangles };
-            mesh.RecalculateBounds();
-            return mesh;
         }
     }
 }

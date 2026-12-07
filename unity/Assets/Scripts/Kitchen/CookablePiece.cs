@@ -10,6 +10,10 @@ namespace Omamagoto.Kitchen
     ///
     /// 色は「生の色 × 焼けた色合い」なので、どの野菜でもそのまま使える（にんじん以外のモデルにも付けられる）。
     /// MeshRenderer のマテリアルは変えずに、ピースごとの色（MaterialPropertyBlock）で変える。
+    ///
+    /// 2026-12-07：子の形も全部焼く（まな板で切ったかけら・コンロの野菜は、入れ物の下に GLB の形がいくつもある）。
+    /// GLB のマテリアル（glTFast）は、色の名前が baseColorFactor・つやが roughnessFactor なので、それにも合わせる
+    /// （前は自分の MeshRenderer の _BaseColor だけで、まな板・コンロの野菜は焼いても色が変わらなかった）
     /// </summary>
     public class CookablePiece : MonoBehaviour
     {
@@ -22,9 +26,25 @@ namespace Omamagoto.Kitchen
         [Tooltip("こげたときの色")]
         [SerializeField] Color burntColor = new Color(0.1f, 0.06f, 0.035f);
 
-        MeshRenderer pieceRenderer;
-        Color[] rawColors;
-        float[] rawSmoothness;
+        /// <summary>焼く形 1 つ分（MeshRenderer の 1 つのマテリアル）</summary>
+        struct Surface
+        {
+            public MeshRenderer Renderer;
+            public int Index;
+            public int ColorId;      // 色の名前（_BaseColor / baseColorFactor / _Color）。なければ -1
+            public int GlossId;      // つやの名前（_Smoothness / roughnessFactor）。なければ -1
+            public bool GlossIsRoughness;
+            public Color RawColor;
+            public float RawSmoothness;
+        }
+
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        static readonly int GltfColorId = Shader.PropertyToID("baseColorFactor");
+        static readonly int LegacyColorId = Shader.PropertyToID("_Color");
+        static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+        static readonly int RoughnessId = Shader.PropertyToID("roughnessFactor");
+
+        Surface[] surfaces;
         MaterialPropertyBlock block;
 
         /// <summary>焼け具合（0 = 生、1 = 焼けた、2.2 = こげた）</summary>
@@ -32,17 +52,47 @@ namespace Omamagoto.Kitchen
 
         void Awake()
         {
-            pieceRenderer = GetComponent<MeshRenderer>();
             block = new MaterialPropertyBlock();
-            Material[] materials = pieceRenderer.sharedMaterials;
-            rawColors = new Color[materials.Length];
-            rawSmoothness = new float[materials.Length];
-            for (int i = 0; i < materials.Length; i++)
+            Measure();
+        }
+
+        /// <summary>焼く形と、生の色・つやを測る（形がかわったら、もう一度呼ぶ）</summary>
+        public void Measure()
+        {
+            var list = new System.Collections.Generic.List<Surface>();
+            foreach (var meshRenderer in GetComponentsInChildren<MeshRenderer>(true))
             {
-                bool hasMaterial = materials[i] != null;
-                rawColors[i] = hasMaterial && materials[i].HasProperty("_BaseColor") ? materials[i].GetColor("_BaseColor") : Color.white;
-                rawSmoothness[i] = hasMaterial && materials[i].HasProperty("_Smoothness") ? materials[i].GetFloat("_Smoothness") : 0.5f;
+                Material[] materials = meshRenderer.sharedMaterials;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    Material m = materials[i];
+                    var surface = new Surface { Renderer = meshRenderer, Index = i, ColorId = -1, GlossId = -1, RawColor = Color.white, RawSmoothness = 0.5f };
+                    if (m != null)
+                    {
+                        foreach (int id in new[] { BaseColorId, GltfColorId, LegacyColorId })
+                        {
+                            if (!m.HasProperty(id)) continue;
+                            surface.ColorId = id;
+                            surface.RawColor = m.GetColor(id);
+                            break;
+                        }
+                        if (m.HasProperty(SmoothnessId))
+                        {
+                            surface.GlossId = SmoothnessId;
+                            surface.RawSmoothness = m.GetFloat(SmoothnessId);
+                        }
+                        else if (m.HasProperty(RoughnessId))
+                        {
+                            surface.GlossId = RoughnessId;
+                            surface.GlossIsRoughness = true;
+                            surface.RawSmoothness = 1 - m.GetFloat(RoughnessId);
+                        }
+                    }
+                    list.Add(surface);
+                }
             }
+            surfaces = list.ToArray();
+            if (Doneness > 0) UpdateLook();
         }
 
         /// <summary>焼く（焼け具合を amount 増やす）</summary>
@@ -53,14 +103,46 @@ namespace Omamagoto.Kitchen
             UpdateLook();
         }
 
+        /// <summary>焼け具合を、そのまま入れる（焼いた野菜を、まな板の野菜・切ったかけらに引きつぐとき。2026-12-07）</summary>
+        public void SetDoneness(float doneness)
+        {
+            if (doneness <= 0)
+            {
+                Uncook();
+                return;
+            }
+            Doneness = Mathf.Min(Burnt, doneness);
+            UpdateLook();
+        }
+
+        /// <summary>生にもどす（リセット・コンロの野菜を出し直したとき）</summary>
+        public void Uncook()
+        {
+            Doneness = 0;
+            if (surfaces == null) return;
+            block.Clear(); // からの色の上書き → マテリアルのままの色にもどる
+            foreach (var surface in surfaces)
+            {
+                if (surface.Renderer == null) continue;
+                surface.Renderer.SetPropertyBlock(block, surface.Index);
+            }
+        }
+
         void UpdateLook()
         {
-            for (int i = 0; i < rawColors.Length; i++)
+            if (surfaces == null) return;
+            foreach (var surface in surfaces)
             {
-                pieceRenderer.GetPropertyBlock(block, i);
-                block.SetColor("_BaseColor", ColorAt(rawColors[i], cookedTint, burntColor, Doneness));
-                block.SetFloat("_Smoothness", SmoothnessAt(rawSmoothness[i], Doneness));
-                pieceRenderer.SetPropertyBlock(block, i);
+                if (surface.Renderer == null) continue;
+                surface.Renderer.GetPropertyBlock(block, surface.Index);
+                if (surface.ColorId >= 0)
+                    block.SetColor(surface.ColorId, ColorAt(surface.RawColor, cookedTint, burntColor, Doneness));
+                if (surface.GlossId >= 0)
+                {
+                    float smoothness = SmoothnessAt(surface.RawSmoothness, Doneness);
+                    block.SetFloat(surface.GlossId, surface.GlossIsRoughness ? 1 - smoothness : smoothness);
+                }
+                surface.Renderer.SetPropertyBlock(block, surface.Index);
             }
         }
 

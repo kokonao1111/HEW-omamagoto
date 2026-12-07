@@ -161,12 +161,18 @@ namespace Omamagoto.Kitchen
             }
             if (e.Item == null || Find(e.Item) == null) return;
             if (e.Visible == false) return;
-            if (e.Item != item || wholeRoot.childCount == 0)
+            bool changed = e.Item != item || wholeRoot.childCount == 0;
+            if ((changed || !isCut) && e.X != null && e.Y != null)
             {
-                Show(e.Item); // ちがう野菜がのった → 切り直し
+                targetPosition = KitchenLayout.BoardToWorld(e.X.Value, e.Y.Value);
+                // まな板の外（マウスのテストで動かしたとき）は、その下の物の上にのせる（12-07。前はまな板の高さのまま浮いた）
+                targetPosition.y = KitchenLayout.ToWorld(0, 0, KitchenLayout.StoveSurfaceZ(targetPosition.x * 1000, targetPosition.z * 1000)).y;
+            }
+            if (changed)
+            {
+                Show(e.Item); // ちがう野菜がのった → 切り直し（届いた位置に出す）
             }
             if (isCut) return; // 切ったあとは、半分をその場に残す
-            if (e.X != null && e.Y != null) targetPosition = KitchenLayout.BoardToWorld(e.X.Value, e.Y.Value);
             if (e.Rotation != null) targetYaw = -e.Rotation.Value; // カメラの角度は左回り、Unity の Y 回転は右回り
         }
 
@@ -288,7 +294,7 @@ namespace Omamagoto.Kitchen
                 carrier.SetPositionAndRotation(wholeRoot.position, wholeRoot.rotation);
                 carrier.localScale = wholeRoot.localScale;
                 whole.SetParent(carrier, true);
-                AddBody(carrier);
+                AddCookedBody(carrier, wholeDoneness);
                 pieces.Add(carrier);
             }
 
@@ -314,6 +320,66 @@ namespace Omamagoto.Kitchen
                 if (toPlate) pan.PutOnPlate(pieces[i].gameObject, i * secondsBetweenPieces, slot: i);
                 else pan.Receive(pieces[i].gameObject, i * secondsBetweenPieces, new Vector2(0, center));
             }
+        }
+
+        /// <summary>
+        /// 今まな板にある、切ったかけらを、消さずに「ばらばらの物」（重さで動く・マウスでつまめる）として残す（2026-12-07）。
+        /// マウスのテストで、別の野菜をまな板にのせるときに使う（ちがう野菜がのると、ふつうは前のかけらを消して切り直すので）。
+        /// 残したかけらは、リセットで消す
+        /// </summary>
+        public void ReleasePieces()
+        {
+            foreach (var half in halves)
+            {
+                if (half == null) continue;
+                half.SetParent(transform, true); // まな板の野菜の入れ物から出す（次の野菜を出すときに、いっしょに消されないように）
+                if (half.TryGetComponent(out Rigidbody body))
+                {
+                    body.isKinematic = false;
+                    body.useGravity = true;
+                    body.WakeUp();
+                }
+                flying.Add(half);
+            }
+            halves.Clear();
+        }
+
+        /// <summary>
+        /// まな板の丸ごとの野菜を消す（マウスのテストで、まな板の外へ持っていって、ふつうの動かせる野菜に変えたとき。2026-12-07）。
+        /// 切ったかけらは、消さずに残す。同じ野菜の position がまた届けば、また出る
+        /// </summary>
+        public void RemoveWhole()
+        {
+            if (isCut) return;
+            foreach (Transform child in wholeRoot) DestroyPiece(child);
+            wholeRoot.DetachChildren();
+            wholeDoneness = 0;
+        }
+
+        /// <summary>まな板で切ったかけら（まな板の上・フライパン・皿・残したかけら）を 1 つ消す（マウスのテストで「減らす」。12-07）。消せたら true</summary>
+        public bool RemovePiece(Transform piece)
+        {
+            if (piece == null) return false;
+            int index = halves.IndexOf(piece);
+            if (index >= 0)
+            {
+                halves.RemoveAt(index);
+                if (index < closedPoses.Count) closedPoses.RemoveAt(index);
+                if (index < openPoses.Count) openPoses.RemoveAt(index);
+            }
+            else if (!flying.Remove(piece)) return false;
+            DestroyPiece(piece);
+            return true;
+        }
+
+        /// <summary>まな板で切ったかけらを、新しいほうから 1 つ消す。なければ false</summary>
+        public bool RemoveLastPiece()
+        {
+            for (int i = flying.Count - 1; i >= 0; i--)
+                if (flying[i] != null) return RemovePiece(flying[i]);
+            for (int i = halves.Count - 1; i >= 0; i--)
+                if (halves[i] != null) return RemovePiece(halves[i]);
+            return false;
         }
 
         void HandleReset(ScreenEvent e)
@@ -352,6 +418,38 @@ namespace Omamagoto.Kitchen
             whole.gameObject.SetActive(true);
             if (found.Value.lieDown) whole.localRotation = Quaternion.Euler(0, 0, -90) * whole.localRotation;
             PutBottomOnOrigin(whole, wholeRoot);
+
+            // 丸ごとの焼け具合（新しく出した野菜は生。焼いた野菜をのせたときは SetWholeDoneness で入れる）
+            wholeDoneness = 0;
+            if (wholeCookable == null && !wholeRoot.TryGetComponent(out wholeCookable)) wholeCookable = wholeRoot.gameObject.AddComponent<CookablePiece>();
+            wholeCookable.Measure();
+            wholeCookable.Uncook();
+        }
+
+        // ---------------- 焼け具合を引きつぐ（2026-12-07） ----------------
+        // ユーザー「せっかくフライパンで焦がしたのに、フライパンから出したらリセットされる」「焼いたあと切れるように」：
+        // 焼いた野菜をまな板にのせたら、その焼け具合のまま出し、切ったかけらにも引きつぐ
+
+        CookablePiece wholeCookable;
+        float wholeDoneness;
+
+        /// <summary>まな板の丸ごとの野菜の焼け具合（0 = 生）</summary>
+        public float WholeDoneness => wholeDoneness;
+
+        /// <summary>まな板の丸ごとの野菜を、この焼け具合にする（焼いた野菜をのせたとき）。切ったかけらにも引きつぐ</summary>
+        public void SetWholeDoneness(float doneness)
+        {
+            wholeDoneness = Mathf.Max(0, doneness);
+            if (isCut || wholeCookable == null) return;
+            wholeCookable.Measure();
+            wholeCookable.SetDoneness(wholeDoneness);
+        }
+
+        /// <summary>かけらに、重さ・当たり判定を付けて、焼け具合を入れる</summary>
+        static void AddCookedBody(Transform holder, float doneness)
+        {
+            AddBody(holder);
+            if (doneness > 0 && holder.TryGetComponent(out CookablePiece cookable)) cookable.SetDoneness(doneness);
         }
 
         /// <summary>まな板の上の物を消す。all なら、フライパン・皿へ行った物も消す</summary>
@@ -463,7 +561,7 @@ namespace Omamagoto.Kitchen
             foreach (var (piece, side) in pieces)
             {
                 piece.SetParent(wholeRoot, true);
-                AddBody(piece);
+                AddCookedBody(piece, wholeDoneness);
                 halves.Add(piece);
                 closedPoses.Add(new Pose(piece.localPosition, piece.localRotation));
                 openPoses.Add(OpenPoseAfterSlice(piece, normal * side, direction, plane.Point, floorY));
@@ -646,12 +744,13 @@ namespace Omamagoto.Kitchen
                 closedPoses.RemoveAt(index);
                 openPoses.RemoveAt(index);
             }
+            float pieceDoneness = piece.TryGetComponent(out CookablePiece cookedPiece) ? cookedPiece.Doneness : wholeDoneness; // また切るかけらの焼け具合
             DestroyPiece(piece);
 
             foreach (var (side, sign) in new[] { (result.UpperModel.transform, 1f), (result.LowerModel.transform, -1f) })
             {
                 side.SetParent(wholeRoot, true);
-                AddBody(side);
+                AddCookedBody(side, pieceDoneness);
                 halves.Add(side);
                 closedPoses.Add(new Pose(side.localPosition, side.localRotation));
                 openPoses.Add(OpenPoseAfterSlice(side, normal * sign, direction, plane.Point, BoardTop));
@@ -726,7 +825,7 @@ namespace Omamagoto.Kitchen
                 part.localRotation = lay * part.localRotation;
                 Bounds bounds = PutBottomOnOrigin(part, holder);
                 sizes.Add(bounds.size / Mathf.Max(wholeRoot.lossyScale.x, 1e-5f));
-                AddBody(holder);
+                AddCookedBody(holder, wholeDoneness);
                 halves.Add(holder);
             }
             Destroy(model.gameObject);
@@ -763,11 +862,15 @@ namespace Omamagoto.Kitchen
             var box = holder.gameObject.AddComponent<BoxCollider>();
             box.center = local.center;
             box.size = local.size;
+            // フライパンで焼ける（色が変わる）。2026-12-07：前は付いていなくて、フライパンに入れても焼けなかった
+            if (!holder.TryGetComponent(out CookablePiece _)) holder.gameObject.AddComponent<CookablePiece>();
             var body = holder.gameObject.AddComponent<Rigidbody>();
             body.mass = 0.05f;
             body.linearDamping = 0.5f;
             body.angularDamping = 1f;
             body.interpolation = RigidbodyInterpolation.Interpolate;
+            // 速く動いても、フライパンのうすい底をぬけにくくする（2026-12-07。動かないあいだ（isKinematic）も使える方式）
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             body.isKinematic = true;
         }
 
@@ -815,8 +918,35 @@ namespace Omamagoto.Kitchen
             }
         }
 
+        BoxCollider wholeBox;
+        int wholeBoxVersion = -1;
+
+        /// <summary>
+        /// 丸ごとの野菜に、形を囲む箱の当たり判定を付ける（2026-12-07。前はなかったので、上に置いたフライパンがめりこんだ）。
+        /// 位置はカメラ（マウスのテスト）が決めるので、重力では動かない（kinematic）。切ったら外す
+        /// </summary>
+        void UpdateWholeBody()
+        {
+            if (wholeBox == null)
+            {
+                // ?? は使わない（Unity のエディターでは、ない部品の GetComponent が本当の null を返さないことがある）
+                if (!wholeRoot.TryGetComponent(out wholeBox)) wholeBox = wholeRoot.gameObject.AddComponent<BoxCollider>();
+                if (!wholeRoot.TryGetComponent(out Rigidbody body)) body = wholeRoot.gameObject.AddComponent<Rigidbody>();
+                body.isKinematic = true;
+                body.useGravity = false;
+            }
+            bool on = !isCut && wholeRoot.childCount > 0;
+            wholeBox.enabled = on;
+            if (!on || wholeBoxVersion == cutVersion) return;
+            wholeBoxVersion = cutVersion; // 野菜がかわったら、箱の大きさを測り直す
+            Bounds local = LocalBounds(wholeRoot);
+            wholeBox.center = local.center;
+            wholeBox.size = local.size;
+        }
+
         void Update()
         {
+            UpdateWholeBody();
             if (!isCut)
             {
                 float k = 1 - Mathf.Exp(-followSpeed * Time.deltaTime); // フレームの速さが変わっても同じ動きになる

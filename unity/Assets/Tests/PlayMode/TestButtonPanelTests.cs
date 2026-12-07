@@ -73,9 +73,9 @@ namespace Omamagoto.Tests
             Assert.AreEqual(EventNames.Door, door.Type);
             Assert.AreEqual(true, door.Open);
 
-            var board = Press("野菜をかえる（B）")[0];
+            var board = Press("野菜を出す（B）")[0];
             Assert.AreEqual(EventNames.Position, board.Type);
-            Assert.AreEqual(VegetableTestSender.Kinds[1], board.Item);
+            Assert.AreEqual(VegetableTestSender.Kinds[0], board.Item); // はじめはピーマン（12-07：かえる → 出す）
 
             Assert.AreEqual(EventNames.Reset, Press("リセット（R）")[0].Type);
         }
