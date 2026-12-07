@@ -22,6 +22,23 @@ Unity を作る PC の Claude が、やったことを書く。新しいもの�
 
 ## 記録
 
+### 2026-12-07 夜 この PC で M5StickS3 を使う準備・真横のカメラの計算の部品
+
+- きっかけ：ユーザー「この PC（Windows）で M5StickS3 を使えるところまで準備したい。実機は無い」「本番のカメラは 4 台（センター〔本番用に入れかえ〕・コンロ側から真横〔新しい〕・コンロ・扉）。真横で高さ・重なり・包丁を見たい。今日はこの PC だけでできることを」
+- M5StickS3 の準備（config.toml・コード・git は変えていない）：
+  - 入れた：uv 0.13.13（公式の PowerShell の手順）・Go 1.27.4（winget）・PlatformIO 6.2.0（`uv tool install`）。Git 2.52.0・Git LFS 3.7.1 はもとからあった
+  - `go test .`：OK（38 個）。`go build .`：OK（`server\omamagoto-server.exe`）。`--no-ble` で起動：OK（9000 番。WebSocket でつないで「画面 #1 接続」）
+  - Bluetooth：オン（Intel）。`tools/ble_monitor.py --seconds 15`：エラーなく探した（0 件は正常）。サーバー（BLE あり）：「BLE が止まった」は出なかった
+  - `pio run`：OK（Flash 22%・RAM 10%。書き込みはしていない）。`device/host_test/run.sh` も Windows で OK（MinGW では `CXX` に `-D_USE_MATH_DEFINES` を付ける）
+  - **この PC の注意**：Avast（ウイルス対策ソフト）が HTTPS の中身を調べるので、Python の道具がダウンロードできない。uv は `--system-certs` を付ける。PlatformIO は、Avast の証明書を足したファイル `%USERPROFILE%\.certs\ca-bundle-with-avast.pem` を `REQUESTS_CA_BUNDLE`・`SSL_CERT_FILE` に入れてから
+  - 実機を持ってきたときのチェックリストは、会話の最後の報告（電源・`BLE waiting` → 確認ツールで shake → サーバーで「接続」と `→ salt` → つながり直し → MAC を `[roles]` に → 書き込みはリセット 2 秒長押しで `pio run -t upload`）。**Windows の実機の BLE は、まだ一度も試していない**
+- 真横のカメラ（カメラなしで作れる所まで）：
+  - `camera/side_view.py`（新しい。計算だけの部品）：まな板の上面の線（手前 → 奥）と奥行き（mm）を物差しにして、物の高さ（mm）・置いてある／持ち上げている、積み重なりでかくれた数、包丁で切った（刃が野菜の上からまな板まで通りぬけた。速くても、ゆっくりでも）・振り下ろし・刃の入り具合（0〜1）を出す
+  - `camera/test_side_view.py`（新しい）：カメラなしのテスト 17 個。全部 OK（`.venv\Scripts\python -m unittest camera	est_side_view.py`）
+  - `docs/提案_真横のカメラ.md`（新しい）：サーバーと Unity に `cut_side`・`height`・`stack` を送る案。今のサーバーは `swing` しか通さない（`position` も決まった項目だけ）ので、サーバーは担当と決めてから直す
+  - 前からある `side_watch.py`・サーバー・Unity は変えていない。まだ：`side_watch.py` へのつなぎこみ、フライパンの高さ（学習モデルにフライパンが無い）、本物のカメラでの値合わせ
+- 次にやること：12-08 は中間発表（マウスで動かす）。そのあと、真横のカメラのつなぎこみ（ユーザーに確かめてから）と、M5StickS3 の実機の確認
+
 ### 2026-12-07 フライパンを持てるようにした（マウスのテスト）
 
 - きっかけ：ユーザー「フライパンも持てるようにしたい」。聞いて決めたこと：**マウスのテストで持つ**（本物の M5・カメラはあと）。**中の野菜はいっしょに動き、振ると跳ねる。傾けすぎても落ちない**
