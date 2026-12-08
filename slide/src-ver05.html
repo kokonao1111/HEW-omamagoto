@@ -1096,7 +1096,7 @@ const numList = (p, items, tone, cls = '') => `<div class="nl ${cls}">${items.ma
 frame({
   html: `<div class="f c thx">${vegJoin()}${K('sm:ty', 'ご清聴ありがとうございました', 'msg2')}${K('sm:nm', 'ブリクック', 'body')}</div>`,
   fx: (el, a, fwd) => fwd && inAs([q(el, 'sm:ty'), q(el, 'sm:nm')], 'rise', 160, 1150),
-  n: 'ご清聴ありがとうございました。\n\n――― 質疑応答（このスライドのまま答える。b：しくみ　c：カメラの合わせ方　u：画面の写真）―――\n答える前に「ご質問ありがとうございます」。結論 → 理由の順で、短く。すぐ答えられないときは「確認して、あとでお答えします」。★は、投資家がよく聞く4つ。必ず答えられるようにする。\n\nQ. ★ 誰が、どんなときに使うのか\nA. 子どもも大人もです。3月の展示では、来てくれた大人に遊んでもらいます。その先は、ショッピングモールなどのキッズスペースで、親子で遊んでもらいたいです。将来は小さくして、家庭に一台置けるおもちゃにしたいと考えています。\n\nQ. ★ 似たサービスと比べて、何が良いのか\nA. 料理のアプリは画面を触るだけで、おもちゃのキッチンは見た目が変わりません。ブリクックは、おもちゃを触ると画面の中でも料理が進むので、リアルに体験しながら遊べます。そこがいちばんの違いです。\n\nQ. ★ 本当に完成まで作れるのか。難しいところはどこか\nA. 作れます。予定の15の機能のうち、7つはもう動いています。いちばん難しいのは画像認識で、特に手で隠れると、包丁や野菜を見失うことです。なので、カメラを何台か使って、どれか1台に見えていれば大丈夫なようにします。真横から見るカメラも足します。12月末のVer1.0で通しで遊べるようにして、3月の展示に間に合わせます。\n\nQ. ★ なぜこのチームが作るのか\nA. 6人それぞれ、センサーとサーバー、カメラ、画面、料理の写真、キッチンの台、3Dモデルと、得意なことがちがいます。一人ひとりが、自分の得意なことで最大限力を発揮できるように役割を分けて、それをつないで一つの作品にしています。\n\nQ. 今日のデモで、切る所は見せないのか\nA. 切る演出は、画面の中ではもうできています。カメラで包丁と野菜を見つけてつなぐ所が、今いちばんの課題の画像認識で、12月末のVer1.0でつなぎます。（u キーで、切った断面の写真を見せる）\n\nQ. 火はなぜボタンなのか\nA. コンロのつまみと、つまみのセンサーは、それぞれできています。台に取り付けて画面とつなぐのが12月末なので、今日はボタンで代わりにつけました。\n\nQ. お客さんは、くまだけか\nA. くまのほかにも、お客さんを増やしていく予定です。\n\nQ. 名前の「ブリクック」の由来は\nA. おもちゃと画面を合わせた、ハイブリッドの「ブリ」と、料理の「クック」です。\n\nQ. 画面だけのゲームではだめなのか\nA. ゲームには、触る楽しさがありません。包丁で切る手ごたえや、何を作るか自分で決められる所は、おもちゃでないと出せないと思っています。\n\nQ. カメラで撮られるのが心配\nA. カメラは手元しか映していなくて、映像も保存しません。料理の写真を作るときだけ、お皿の所を切り取った写真を送ります。手や顔は入らないようにしています。\n\nQ. 会場のインターネットが切れたら\nA. ネットを使うのは、料理の写真を作る所だけです。切れたときは、画面で描いたその人の料理を出すので、遊びは止まりません。センサーはPCと直接つながっているので、会場のWi-Fiは関係ありません。',
+  n: 'ご清聴ありがとうございました。\n\n――― 質疑応答（このスライドのまま答える。b：しくみ　c：カメラの合わせ方　u：画面の写真）―――\n答える前に「ご質問ありがとうございます」。結論 → 理由の順で、短く。すぐ答えられないときは「確認して、あとでお答えします」。★は、投資家がよく聞く4つ。必ず答えられるようにする。\n\nQ. ★ 誰が、どんなときに使うのか\nA. 子どもも大人もです。3月の展示では、来てくれた大人に遊んでもらいます。その先は、ショッピングモールなどのキッズスペースで、親子で遊んでもらいたいです。将来は小さくして、家庭に一台置けるおもちゃにしたいと考えています。\n\nQ. ★ 似たサービスと比べて、何が良いのか\nA. 料理のアプリは画面を触るだけで、おもちゃのキッチンは見た目が変わりません。ブリクックは、おもちゃを触ると画面の中でも料理が進むので、リアルに体験しながら遊べます。そこがいちばんの違いです。\n\nQ. ★ 本当に完成まで作れるのか。難しいところはどこか\nA. 作れます。予定の15の機能のうち、7つはもう動いています。いちばん難しいのは画像認識で、特に手で隠れると、包丁や野菜を見失うことです。なので、カメラを何台か使って、どれか1台に見えていれば大丈夫なようにします。真横から見るカメラも足します。12月末のVer1.0で通しで遊べるようにして、3月の展示に間に合わせます。\n\nQ. ★ なぜこのチームが作るのか\nA. 6人それぞれ、センサーとサーバー、カメラ、画面、料理の写真、キッチンの台、3Dモデルと、得意なことがちがいます。一人ひとりが、自分の得意なことで最大限力を発揮できるように役割を分けて、それをつないで一つの作品にしています。\n\nQ. これを使って、どうやって売り上げを上げるのか\nA. 2段階で考えています。まずは、ショッピングモールのキッズスペースや、子ども向けの施設に置いてもらいます。施設には導入してもらい、遊ぶ人からは1回ごとに料金をいただく形です。遊んだあとに、その人が作った料理の写真が出るので、写真を持ち帰ったりSNSに載せたりしてもらえれば、施設の集客にもなります。その先は、キッチンを小さくして、家庭用のおもちゃとして売りたいと考えています。買ってもらったあとも、新しい野菜やお客さんを追加で出していけるので、続けて売り上げを作れます。\n（値段は言わない。聞かれたら「値段はまだ決めていません。まずは展示で、どれくらい遊んでもらえるかを確かめます」）\n\nQ. 今日のデモで、切る所は見せないのか\nA. 切る演出は、画面の中ではもうできています。カメラで包丁と野菜を見つけてつなぐ所が、今いちばんの課題の画像認識で、12月末のVer1.0でつなぎます。（u キーで、切った断面の写真を見せる）\n\nQ. 火はなぜボタンなのか\nA. コンロのつまみと、つまみのセンサーは、それぞれできています。台に取り付けて画面とつなぐのが12月末なので、今日はボタンで代わりにつけました。\n\nQ. お客さんは、くまだけか\nA. くまのほかにも、お客さんを増やしていく予定です。\n\nQ. 名前の「ブリクック」の由来は\nA. おもちゃと画面を合わせた、ハイブリッドの「ブリ」と、料理の「クック」です。\n\nQ. 画面だけのゲームではだめなのか\nA. ゲームには、触る楽しさがありません。包丁で切る手ごたえや、何を作るか自分で決められる所は、おもちゃでないと出せないと思っています。\n\nQ. カメラで撮られるのが心配\nA. カメラは手元しか映していなくて、映像も保存しません。料理の写真を作るときだけ、お皿の所を切り取った写真を送ります。手や顔は入らないようにしています。\n\nQ. 会場のインターネットが切れたら\nA. ネットを使うのは、料理の写真を作る所だけです。切れたときは、画面で描いたその人の料理を出すので、遊びは止まりません。センサーはPCと直接つながっているので、会場のWi-Fiは関係ありません。',
 });
 const MAIN_N = F.length;
 
@@ -1690,7 +1690,11 @@ const PRES_CSS = `
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;background:#16181d;color:#f4f2ee;font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",system-ui,sans-serif}
 body{display:flex;flex-direction:column;padding:22px 30px;gap:18px}
-.top{display:flex;align-items:baseline;gap:24px;font-variant-numeric:tabular-nums}
+.top{display:flex;align-items:flex-start;gap:24px}
+.lft{flex:1;display:grid;gap:8px;align-content:start}
+.row{display:flex;align-items:baseline;gap:24px;font-variant-numeric:tabular-nums}
+.mini{flex:none;width:400px;height:225px;border-radius:8px;overflow:hidden;outline:2px solid #3a3e47;background:#f5f4ef}
+.mini iframe{display:block;width:400px;height:225px;border:0;pointer-events:none}
 .pg{font-size:30px;font-weight:700;color:#ff8a8f}
 .tm{font-size:30px;font-weight:700}
 .tm.ok{color:#ffd166}.tm.over{color:#ff6b6b}
@@ -1719,6 +1723,21 @@ function presRender() {
       l.startsWith('Q.') ? `<p class="q">${E(l)}</p>` : l.startsWith('―――') ? `<p class="qh">${E(l)}</p>` : l ? `<p>${E(l)}</p>` : '').join('') + '</div>'; }
   $('nx').innerHTML = nx ? `<b>次（${cur + 2}）</b>${E((nx.n || '').split('\n\n')[0])}` : '<b>最後のスライドです</b>';
   presTick();
+  presMini();
+}
+// 右上の小さいスライド：同じスライドを小さい枠の中でもう一つ動かして、ページ番号だけ送る（動きもそのまま出る）
+let presMiniCur = -1;
+function presMini() {
+  if (!presWin || presWin.closed) return;
+  const f = presWin.document.getElementById('mini');
+  if (!f || !f.contentWindow) return;
+  f.contentWindow.postMessage({ mini: cur, anim: Math.abs(cur - presMiniCur) === 1 }, '*');
+  presMiniCur = cur;
+}
+// 小さい枠の中の側：?mini のときは、ボタン類を消して、送られてきたページを出すだけにする
+if (new URLSearchParams(location.search).has('mini')) {
+  document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '#nav,#timer,#notes{display:none!important}html,body{overflow:hidden;cursor:default}' }));
+  addEventListener('message', e => { const d = e.data; if (d && typeof d.mini === 'number' && d.mini !== cur) show(d.mini, !!d.anim); });
 }
 function presTick() {
   if (!presWin || presWin.closed) return;
@@ -1735,11 +1754,15 @@ function openPresenter() {
   const d = presWin.document;
   d.open();
   d.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>台本 ― ブリクック Ver0.5</title><style>${PRES_CSS}</style></head><body>
-<div class="top"><span class="pg" id="pg"></span><span class="bk" id="bk" hidden>予備</span><span class="tm" id="tm">0:00</span><span class="goal">目標 4:30〜5:00</span><span class="sp"></span><span class="hint">→ / スペース：次　← ：戻る　r：タイマーを 0 に</span></div>
+<div class="top"><div class="lft"><div class="row"><span class="pg" id="pg"></span><span class="bk" id="bk" hidden>予備</span><span class="tm" id="tm">0:00</span><span class="goal">目標 4:30〜5:00</span></div><span class="hint">→ / スペース：次　← ：戻る　r：タイマーを 0 に</span></div><div class="mini"><iframe id="mini" title="今のスライド"></iframe></div></div>
 <div class="now" id="now"></div>
 <div class="nx" id="nx"></div>
 </body></html>`);
   d.close();
+  // 右上の小さいスライド：このスライド自体を ?mini を付けて読みこむ
+  { const f = d.getElementById('mini'), u = location.href.split('#')[0];
+    f.onload = () => { presMiniCur = -1; presMini(); };
+    f.src = u + (u.includes('?') ? '&' : '?') + 'mini=1#' + (cur + 1); }
   // この画面を選んでいる時も、キーやリモコンでスライドを送れるようにする
   d.addEventListener('keydown', e => {
     const k = e.key;
