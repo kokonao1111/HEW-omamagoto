@@ -5,6 +5,7 @@
 //	go run .                       # config.toml を読み、logs/ にログを書く
 //	go run . 別の設定.toml
 //	go run . --no-ble              # BLE を使わない（デバイスの無い PC で、カメラと画面だけ試す）
+//	go run . --knob-too            # 塩・こしょうのデバイスのつまみ（knob）でも火を変える（デバイス 1 台で両方試すとき）
 package main
 
 import (
@@ -30,12 +31,15 @@ func main() {
 func run() error {
 	configPath := "config.toml"
 	useBLE := true
+	knobToo := false
 	for _, a := range os.Args[1:] {
 		switch {
 		case a == "--no-ble":
 			useBLE = false
+		case a == "--knob-too":
+			knobToo = true
 		case strings.HasPrefix(a, "--"):
-			return fmt.Errorf("知らない指定 %s（使えるのは --no-ble）", a)
+			return fmt.Errorf("知らない指定 %s（使えるのは --no-ble・--knob-too）", a)
 		default:
 			configPath = a
 		}
@@ -44,7 +48,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	config.ShakerAlsoKnob = knobToo
 	fmt.Printf("設定 %s：デバイス %d 台\n", configPath, len(config.Roles))
+	if knobToo {
+		fmt.Println("塩・こしょうのデバイスのつまみでも火を変える（--knob-too。振った直後の 2 秒は、つまみを見ない）")
+	}
 	kitchen := NewKitchen(config)
 	log, err := CreateEventLog("logs")
 	if err != nil {

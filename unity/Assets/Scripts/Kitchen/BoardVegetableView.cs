@@ -389,6 +389,31 @@ namespace Omamagoto.Kitchen
             if (item != null) Show(item, clearAll: true);
         }
 
+        // ---------------- 野菜を切る画面（CuttingStageView・2026-12-08）に貸す ----------------
+
+        /// <summary>丸ごと版のモデルがある野菜の名前（models の順）</summary>
+        public List<string> WholeModelItems()
+        {
+            var names = new List<string>();
+            foreach (var entry in models)
+            {
+                if (entry.whole != null && !names.Contains(entry.item)) names.Add(entry.item);
+            }
+            return names;
+        }
+
+        /// <summary>その野菜の丸ごと版のモデル（なければ false）。lieDown は、横に寝かせる長い野菜</summary>
+        public bool TryGetWholeModel(string name, out GameObject whole, out bool lieDown)
+        {
+            var found = Find(name);
+            whole = found?.whole;
+            lieDown = found?.lieDown ?? false;
+            return whole != null;
+        }
+
+        /// <summary>その野菜の切り口の色で、メッシュを切る仕組み（まな板で切るのと同じ）</summary>
+        public ModelSlicer SlicerOf(string name) => SlicerFor(name);
+
         // ---------------- 出す・割る ----------------
 
         VegetableModels? Find(string name)

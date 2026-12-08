@@ -272,8 +272,12 @@ type SeasonOut struct {
 	TotalG  float64
 }
 
-// FireOut は火の強さが変わった
-type FireOut struct{ Level uint8 }
+// FireOut は火の強さが変わった。Angle はつまみを「切」から回した角度（度。わかるときだけ。2026-12-08）。
+// 画面（Unity）は、角度があれば、つまみをその角度まで回し、炎をなめらかに変える
+type FireOut struct {
+	Level uint8
+	Angle *int32
+}
 
 // ResetOut は最初の状態に戻した
 type ResetOut struct{}
@@ -331,7 +335,8 @@ func eventJSON(ev ServerEvent) any {
 		return struct {
 			Event string `json:"event"`
 			Level uint8  `json:"level"`
-		}{"fire", e.Level}
+			Angle *int32 `json:"angle,omitempty"`
+		}{"fire", e.Level, e.Angle}
 	case ResetOut:
 		return struct {
 			Event string `json:"event"`

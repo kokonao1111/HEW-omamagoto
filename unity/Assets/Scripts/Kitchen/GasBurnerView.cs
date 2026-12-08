@@ -11,7 +11,8 @@ namespace Omamagoto.Kitchen
     ///   （「消」は 3 時の向き。右回りに回すほど強い。GasBurnerShape.KnobDegrees）。
     ///   angle（つまみの角度。度）も届いたら、本物のコンロのように、つまみをその角度まで回し、回した分だけ炎をなめらかに強くする
     ///   （30 度で弱火がつき、120 度で強火。GasBurnerShape.FlameAtAngle）。2026-12-01
-    /// - 火がついた瞬間は、炎と光がボッと大きくなってから、元の大きさにもどる
+    /// - 火がついた瞬間は、炎と光がボッと大きくなってから、元の大きさにもどる。火の粉がパッと四方へ飛ぶ
+    /// - 中火・強火は、フライパンのまわりからオレンジの火の粉が舞い上がり、炎のまわりが青くにじんで光る（FireParticles。2026-12-08「もっと派手に」）
     /// - reset：火を消す
     ///
     /// 炎は、炎口ごとに立体の「円すいの膜」を 2 つ重ねる（2026-12-07）：小さくくっきりした明るい青の内炎と、ほとんど透明な外炎。
@@ -37,30 +38,36 @@ namespace Omamagoto.Kitchen
         // 本物のガスコンロ：炎口ごとに、くっきりした明るい青の内炎と、うすい青紫の外炎。外炎はとなりどうし重なって、
         // 輪のようにつながって見える。炎口から外へななめ上に出て、先は上へ曲がる（熱い気体は上へ行く）。
         /// <summary>火の強さ 0〜3 ごとの、炎の長さ（mm。フライパンがないとき。フライパンがあれば、底に当たって横へ広がる）</summary>
-        static readonly float[] FlameLengthMm = { 0, 9, 17, 40 };  // 強火は大きく（12-07 ユーザー「強火もっと強くしていい」）
+        // 12-07 ユーザー「強火もっと強くしていい」→ 12-08「火の演出をもっと派手に」で、さらに長く（前は 0, 9, 17, 40）
+        static readonly float[] FlameLengthMm = { 0, 13, 28, 64 };
         /// <summary>外炎のいちばん太い所の太さ（mm）。炎口の間かく（約 7.4 mm）より少し太くして、となりと重ねる</summary>
-        const float FlameWidthMm = 8.5f;  // 12-07 その 2：となりと大きく重ねて、1 本ずつではなく帯に見えるように
+        const float FlameWidthMm = 10f;  // 12-07 その 2：となりと大きく重ねて、帯に見えるように。12-08 さらに太く（前は 8.5）
         /// <summary>内炎の長さ・太さ（外炎に対する割合）</summary>
         static readonly Vector2 CoreRatio = new Vector2(0.28f, 0.42f);  // 内炎は小さく、くっきり（外炎の 3 割くらい）
         /// <summary>炎が出る向き（度。0 なら真横、90 なら真上）。先はシェーダーで、さらに上へ曲がる</summary>
         const float FlameUpAngle = 40;
         /// <summary>火の強さ 0〜3 ごとの、フライパンのふちの外へはみ出す炎の長さ（mm）。フライパンが五徳にのっているときだけ</summary>
-        static readonly float[] SideFlameLengthMm = { 0, 0, 5, 24 };
+        static readonly float[] SideFlameLengthMm = { 0, 4, 18, 58 };  // 12-08：強火はフライパンのふちより高く上がる（前は 0, 0, 5, 24）
         /// <summary>フライパンのふちの外へはみ出す炎の太さ（mm）</summary>
-        const float SideFlameWidthMm = 9f;
+        const float SideFlameWidthMm = 13f;
 
         [Header("炎")]
         [Tooltip("火の強さが変わるときの速さ（秒）")]
         [SerializeField] float changeSeconds = 0.15f;
 
-        [Header("火がつく瞬間（ボッ）")]
-        [Tooltip("火がついた瞬間に、炎と光が何倍まで大きくなるか")]
-        [SerializeField] float ignitionBoost = 1.8f;
-        [Tooltip("大きくなった炎が、元の大きさにもどるまでの時間（秒）")]
-        [SerializeField] float ignitionSeconds = 0.5f;
-        // 炎の光（12-07：前の 0.012・0.35 は、フライパンの下が白い光の円になった。シーンに保存しない）
-        const float LightIntensity = 0.009f;
-        const float LightRange = 0.22f;
+        // 火がつく瞬間（ボッ）。12-08：派手に（前は 1.8 倍・0.5 秒）。シーンに保存しない（作り直さなくても変わるように）
+        /// <summary>火がついた瞬間に、炎と光が何倍まで大きくなるか</summary>
+        const float IgnitionBoost = 2.6f;
+        /// <summary>大きくなった炎が、元の大きさにもどるまでの時間（秒）</summary>
+        const float IgnitionSeconds = 0.7f;
+        // 炎の光（12-07：前の 0.012・0.35 は、フライパンの下が白い光の円になった。シーンに保存しない）。
+        // 12-08：派手にするため強く。白くならないように、色を濃い青にした
+        const float LightIntensity = 0.02f;
+        const float LightRange = 0.3f;
+
+        // 火の粉（中火・強火）と炎のにじみの、1 秒あたりの数（強火のとき）。12-08
+        const float SparksPerSecond = 45f;
+        const float GlowPerSecond = 40f;
 
         [Header("つまみ")]
         [Tooltip("つまみが回りきるまでの時間（秒）")]
@@ -68,7 +75,7 @@ namespace Omamagoto.Kitchen
 
         // フライパンの横の炎を置く所：底から 8 mm 上の、フライパンの外側（半径 78 mm）の少し外。
         // フライパンの外側の形（frying_pan.glb を直径 180 mm に縮めたもの）に合わせて、外へ 24 度かたむけて上へのばす
-        const int SideFlameCount = 20;
+        const int SideFlameCount = 28;  // 12-08：ふえた（前は 20）
         const float SideFlameRadiusMm = 82;
         const float SideFlameTiltDegrees = 24;
         static float SideFlameHeightMm => KitchenLayout.TrivetTopZ - KitchenLayout.StoveTopZ + 8;
@@ -84,6 +91,8 @@ namespace Omamagoto.Kitchen
         Transform[] flames;
         Transform[] sideFlames;
         Light flameLight;
+        ParticleSystem sparks;  // 火の粉（12-08）
+        ParticleSystem glow;    // 炎のにじみ（12-08）
         float knobAngle;      // つまみの今の角度（「消」から右回り）
         float targetKnob;     // つまみの角度の目標
         float targetFlame;    // 炎の大きさの目標（0〜3 の小数。angle が来ないときは Level と同じ）
@@ -109,8 +118,8 @@ namespace Omamagoto.Kitchen
         {
             get
             {
-                float fade = Mathf.Exp(-secondsSinceIgnition / (ignitionSeconds / 3));
-                return 1 + (ignitionBoost - 1) * fade;
+                float fade = Mathf.Exp(-secondsSinceIgnition / (IgnitionSeconds / 3));
+                return 1 + (IgnitionBoost - 1) * fade;
             }
         }
 
@@ -119,6 +128,7 @@ namespace Omamagoto.Kitchen
             UseFlameMaterials();
             CreateFlames();
             CreateLight();
+            CreateParticles();
             Apply();
         }
 
@@ -161,6 +171,8 @@ namespace Omamagoto.Kitchen
             SetLevel(0);
             Flame = 0;
             secondsSinceIgnition = float.PositiveInfinity;
+            if (sparks != null) sparks.Clear();
+            if (glow != null) glow.Clear();
         }
 
         /// <summary>火の強さを変える。切から火をつけたときは、炎をすぐその強さにして、ボッと大きくする</summary>
@@ -173,6 +185,7 @@ namespace Omamagoto.Kitchen
             {
                 Flame = targetFlame > 0 ? targetFlame : next;
                 secondsSinceIgnition = 0;
+                FireParticles.Burst(sparks, glow, transform.position, Mathf.Clamp01(Flame / 3)); // 火の粉がパッと飛ぶ（12-08）
                 Ignited?.Invoke();
             }
             LevelChanged?.Invoke(next);
@@ -217,6 +230,10 @@ namespace Omamagoto.Kitchen
             flameLight.intensity = LightIntensity * Flame / 3 * boost * flicker;
             flameLight.enabled = Flame > 0.01f;
 
+            // 火の粉は中火から（強火ほどたくさん）。炎のにじみは、火がついていればいつも（12-08）
+            if (sparks != null) KitchenParticles.SetRate(sparks, SparksPerSecond * Mathf.Clamp01((Flame - 1.3f) / 1.7f) * boost);
+            if (glow != null) KitchenParticles.SetRate(glow, Flame > 0.05f ? GlowPerSecond * Mathf.Lerp(0.35f, 1f, strength) * boost : 0);
+
             if (knob != null) knob.localRotation = Quaternion.Euler(0, 0, GasBurnerShape.KnobOffDegrees + GasBurnerShape.KnobTurnSign * knobAngle);
         }
 
@@ -228,6 +245,9 @@ namespace Omamagoto.Kitchen
         {
             if (!GasFlameLook.IsFlameMaterial(flameMaterial)) flameMaterial = GasFlameLook.Create("GasFlame (再生中に作った)", core: false) ?? flameMaterial;
             if (!GasFlameLook.IsFlameMaterial(coreMaterial)) coreMaterial = GasFlameLook.Create("GasFlameCore (再生中に作った)", core: true) ?? coreMaterial;
+            // シーンの材質が古い明るさのままでも、GasFlameLook の今の値にする（材質のファイルは変えないように、写しを使う。12-08）
+            if (GasFlameLook.IsFlameMaterial(flameMaterial)) { flameMaterial = new Material(flameMaterial); GasFlameLook.ApplyOuter(flameMaterial); }
+            if (GasFlameLook.IsFlameMaterial(coreMaterial)) { coreMaterial = new Material(coreMaterial); GasFlameLook.ApplyCore(coreMaterial); }
         }
 
         /// <summary>
@@ -393,6 +413,17 @@ namespace Omamagoto.Kitchen
             meshRenderer.receiveShadows = false;
         }
 
+        /// <summary>火の粉（フライパンの横の炎のあたりから舞い上がる）と、炎のにじみ（炎口のあたり）を作る（12-08）</summary>
+        void CreateParticles()
+        {
+            var sparkMaterial = FireParticles.CreateMaterial("FireSpark (再生中に作った)", new Color(1f, 0.7f, 0.35f), brightness: 6f);
+            var glowMaterial = FireParticles.CreateMaterial("FireGlow (再生中に作った)", new Color(0.15f, 0.35f, 1f), brightness: 1.2f);
+            if (sparkMaterial != null)
+                sparks = FireParticles.CreateSparks(transform, sparkMaterial, Vector3.up * SideFlameHeightMm / 1000f, SideFlameRadiusMm / 1000f);
+            if (glowMaterial != null)
+                glow = FireParticles.CreateGlow(transform, glowMaterial, Vector3.up * GasBurnerShape.PortHeight / 1000f, GasBurnerShape.PortRadius / 1000f + 0.01f);
+        }
+
         /// <summary>炎の光：フライパンの底や五徳、天板が、青く照らされる</summary>
         void CreateLight()
         {
@@ -401,7 +432,7 @@ namespace Omamagoto.Kitchen
             lightObject.transform.localPosition = new Vector3(0, 0.022f, 0);
             flameLight = lightObject.AddComponent<Light>();
             flameLight.type = LightType.Point;
-            flameLight.color = new Color(0.35f, 0.55f, 1f);
+            flameLight.color = new Color(0.2f, 0.4f, 1f);
             flameLight.range = LightRange;
             flameLight.shadows = LightShadows.None;
         }

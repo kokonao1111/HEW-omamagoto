@@ -28,7 +28,24 @@ func msg(device string, ts, seq uint64, ev DeviceEvent) DeviceMessage {
 
 func shake(intensity float64) DeviceEvent { return Shake{Intensity: intensity, Tilt: 70} }
 
-func knobAt(level uint8) DeviceEvent { return Knob{Level: level, Angle: 0} }
+// knobAt は段階 level のつまみ。角度は段階のまん中あたり（切 0・弱 50・中 95・強 140 度）
+func knobAt(level uint8) DeviceEvent { return Knob{Level: level, Angle: knobAngles[level]} }
+
+var knobAngles = [4]int32{0, 50, 95, 140}
+
+// fireAt は、knobAt(level) が届いたときに画面へ出る火
+func fireAt(level uint8) FireOut {
+	a := knobAngles[level]
+	return FireOut{Level: level, Angle: &a}
+}
+
+// kitchenKnobToo は --knob-too（塩・こしょうのデバイスのつまみでも火を変える）のときの本体
+func kitchenKnobToo(t *testing.T) *Kitchen {
+	t.Helper()
+	k := kitchen(t)
+	k.config.ShakerAlsoKnob = true
+	return k
+}
 
 func near(t *testing.T, got, want float64) {
 	t.Helper()
@@ -64,10 +81,39 @@ func TestTenShakesMakeFiveGramsOfSalt(t *testing.T) {
 
 func TestKnobChangesFireOnlyWhenLevelChanges(t *testing.T) {
 	k := kitchen(t)
-	eq(t, k.Handle(msg(knob, 100, 1, knobAt(2))), accepted(FireOut{Level: 2}))
+	eq(t, k.Handle(msg(knob, 100, 1, knobAt(2))), accepted(fireAt(2)))
 	eq(t, k.Handle(msg(knob, 200, 2, knobAt(2))), accepted())
-	eq(t, k.Handle(msg(knob, 300, 3, knobAt(0))), accepted(FireOut{Level: 0}))
+	eq(t, k.Handle(msg(knob, 300, 3, knobAt(0))), accepted(fireAt(0)))
 	eq(t, k.Fire(), uint8(0))
+}
+
+func TestKnobSendsAngleWhenItMovesWithinTheSameLevel(t *testing.T) {
+	// デバイスが角度をこまめに送るようになったとき：段階が同じでも、3 度以上動いたら画面に伝える（炎をなめらかに）
+	k := kitchen(t)
+	a1, a2 := int32(80), int32(90)
+	eq(t, k.Handle(msg(knob, 100, 1, Knob{Level: 2, Angle: 80})), accepted(FireOut{Level: 2, Angle: &a1}))
+	eq(t, k.Handle(msg(knob, 200, 2, Knob{Level: 2, Angle: 81})), accepted())
+	eq(t, k.Handle(msg(knob, 300, 3, Knob{Level: 2, Angle: 90})), accepted(FireOut{Level: 2, Angle: &a2}))
+}
+
+func TestKnobTooLetsTheShakerChangeTheFire(t *testing.T) {
+	// --knob-too：塩のデバイス 1 台で、振る（塩）とつまみ（火）の両方を試す
+	k := kitchenKnobToo(t)
+	eq(t, k.Handle(msg(salt, 100, 1, knobAt(2))), accepted(fireAt(2)))
+	eq(t, k.Handle(msg(salt, 200, 2, shake(1.0))), accepted(SeasonOut{Item: "salt", AmountG: 0.5, TotalG: 0.5}))
+	eq(t, k.Fire(), uint8(2))
+}
+
+func TestKnobTooIgnoresTheKnobRightAfterAShake(t *testing.T) {
+	// 振ると本体が回って、つまみの角度が変わる。振ってから 2 秒は、つまみで火を変えない
+	k := kitchenKnobToo(t)
+	k.Handle(msg(salt, 1_000, 1, knobAt(1)))
+	k.Handle(msg(salt, 5_000, 2, shake(1.0)))
+	eq(t, k.Handle(msg(salt, 5_300, 3, knobAt(3))), accepted())
+	eq(t, k.Handle(msg(salt, 6_900, 4, knobAt(3))), accepted())
+	eq(t, k.Fire(), uint8(1))
+	// 2 秒たったら、また見る
+	eq(t, k.Handle(msg(salt, 7_100, 5, knobAt(3))), accepted(fireAt(3)))
 }
 
 func TestIgnoresEventsThatDoNotFitTheRole(t *testing.T) {
@@ -140,7 +186,7 @@ func TestResetClearsFoodButKeepsFire(t *testing.T) {
 	k.HandleCamera(1, cam(1000, 1, Cut{Item: "carrot", Count: 4}))
 	k.HandleCamera(1, cam(1100, 2, Add{Item: "carrot", Zone: "pan", Count: 4}))
 	// 火はつまみの位置のままなので、リセットのあとに今の火をもう一度伝える
-	eq(t, k.Reset(), []ServerEvent{ResetOut{}, FireOut{Level: 2}})
+	eq(t, k.Reset(), []ServerEvent{ResetOut{}, fireAt(2)})
 	eq(t, k.SeasoningG(RoleSalt), 0.0)
 	eq(t, k.Pieces("carrot"), uint32(0))
 	eq(t, k.InZone("pan", "carrot"), uint32(0))

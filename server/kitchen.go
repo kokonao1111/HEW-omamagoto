@@ -46,6 +46,10 @@ type Kitchen struct {
 	seasoning map[Role]float64
 	// 火の強さ（0=切・1=弱・2=中・3=強）
 	fire uint8
+	// つまみの角度（度。まだ届いていなければ nil）
+	fireAngle *int32
+	// デバイスごとに、最後に振った時刻（デバイスの ts）。--knob-too のとき、振った直後のつまみを見ないため
+	lastShake map[string]uint64
 	// デバイスごとのバッテリー残量（%）。運営用画面で使う
 	battery map[string]int32
 	// カメラのつながり（ws の id）ごとに、最後に受け付けた seq
@@ -65,8 +69,15 @@ func NewKitchen(config Config) *Kitchen {
 		cameraLast: map[uint64]uint64{},
 		pieces:     map[string]uint32{},
 		zones:      map[zoneItem]uint32{},
+		lastShake:  map[string]uint64{},
 	}
 }
+
+// 振ったあと、この長さ（ミリ秒）はつまみを見ない（--knob-too のとき。振ると本体が回って、つまみの角度が変わるので）
+const knobQuietAfterShakeMs = 2000
+
+// つまみの角度がこれ以上変わったら、段階が同じでも画面に伝える（デバイスが角度をこまめに送るようになったとき用）
+const knobAngleStepDeg = 3
 
 // Handle はデバイスからの 1 件
 func (k *Kitchen) Handle(msg DeviceMessage) Handled {
@@ -90,19 +101,33 @@ func (k *Kitchen) Handle(msg DeviceMessage) Handled {
 		if role != RoleSalt && role != RolePepper {
 			break
 		}
+		k.lastShake[device] = msg.Ts
 		amount := k.config.Season.GramsPerShake[role] * clamp01(e.Intensity)
 		k.seasoning[role] += amount
 		return accepted(SeasonOut{Item: string(role), AmountG: round2(amount), TotalG: round2(k.seasoning[role])})
 	case Knob:
-		if role != RoleKnob {
+		shaker := role == RoleSalt || role == RolePepper
+		if role != RoleKnob && !(k.config.ShakerAlsoKnob && shaker) {
 			break
 		}
-		// デバイスは段階が変わったときだけ送るが、つなぎ直したあとなどに同じ段階が来ても出さない
-		if e.Level == k.fire {
+		if shaker {
+			// 振ったすぐあと（本体が回っている）は、つまみを見ない
+			if t, ok := k.lastShake[device]; ok && msg.Ts >= t && msg.Ts-t < knobQuietAfterShakeMs {
+				return accepted()
+			}
+		}
+		// つなぎ直したあとなどに同じ段階・ほぼ同じ角度が来ても出さない
+		angle := e.Angle
+		sameAngle := k.fireAngle != nil && absInt32(*k.fireAngle-angle) < knobAngleStepDeg
+		if e.Level == k.fire && (k.fireAngle == nil || sameAngle) {
+			if k.fireAngle == nil {
+				k.fireAngle = &angle
+			}
 			return accepted()
 		}
 		k.fire = e.Level
-		return accepted(FireOut{Level: e.Level})
+		k.fireAngle = &angle
+		return accepted(FireOut{Level: e.Level, Angle: &angle})
 	}
 	return Handled{Kind: NotForRole, Role: role}
 }
@@ -143,9 +168,16 @@ func (k *Kitchen) Reset() []ServerEvent {
 // Sync は画面がつながったとき（起動し直したときなど）に、今の状態に合わせるためのイベント
 func (k *Kitchen) Sync() []ServerEvent {
 	if k.fire > 0 {
-		return []ServerEvent{FireOut{Level: k.fire}}
+		return []ServerEvent{FireOut{Level: k.fire, Angle: k.fireAngle}}
 	}
 	return nil
+}
+
+func absInt32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // isDuplicate：同じデバイスから同じ起動のうちに、受け付けた連番以下が来たら重複。

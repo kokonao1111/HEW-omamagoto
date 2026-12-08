@@ -167,6 +167,8 @@ func TestStampedEventsMatchRequirements(t *testing.T) {
 	check(AddOut{Item: "carrot", Zone: "pan", Count: 1}, `{ "event": "add", "item": "carrot", "zone": "pan", "count": 1 }`)
 	check(SwingOut{Item: "knife"}, `{ "event": "swing", "item": "knife" }`)
 	check(FireOut{Level: 2}, `{ "event": "fire", "level": 2 }`)
+	angle := int32(82)
+	check(FireOut{Level: 2, Angle: &angle}, `{ "event": "fire", "level": 2, "angle": 82 }`)
 	check(ResetOut{}, `{ "event": "reset" }`)
 }
 

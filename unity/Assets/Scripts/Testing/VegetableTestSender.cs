@@ -141,10 +141,17 @@ namespace Omamagoto.Testing
                 if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
                 if (board != null) board.RemoveWhole();
             }
+            // 野菜を切る画面（CuttingStageView）を出しているあいだは、キッチンをマウス・キーで動かさない（見えていないので）
+            if (CuttingStageView.IsOpen)
+            {
+                knobBusy = false;
+                return;
+            }
             var keyboard = Keyboard.current;
             if (keyboard != null && keyboard.vKey.wasPressedThisFrame) SetTesting(!testing);
             if (keyboard != null && keyboard.bKey.wasPressedThisFrame) NextBoardVegetable();
             if (keyboard != null && keyboard.xKey.wasPressedThisFrame) RemoveLastVegetable();
+            if (keyboard != null && keyboard.tKey.wasPressedThisFrame) ToggleKnifeMode();
             knobBusy = HandleKnobMouse(); // コンロのつまみは、テスト中でなくても、マウスで回せる
             if (!testing) return;
 
@@ -279,6 +286,171 @@ namespace Omamagoto.Testing
             Destroy(piece.gameObject);
         }
 
+        // ---------------- マウスの包丁（2026-12-08） ----------------
+        // ユーザー「出てきた野菜に、カーソルが通ったら、その方向に向けて切るアニメーションが出るように。ボタンでオンオフも」。
+        // オンのあいだ、カーソルが包丁になる（包丁の位置を送り続ける。刃は動かした向き）。野菜の上にすばやく入ったら、
+        // 刃の線がその野菜を通るように包丁を置いて、振り下ろす（swing）。まな板の野菜は、刃の線にそって切れる（本物のカメラと同じ流れ）。
+        // コンロの野菜は、通ったら、その場でまな板の野菜に変えてから切る。切ったかけらも、もう一度切れる
+
+        bool knifeMode;
+        Vector3 knifeDirection = Vector3.left; // 刃の向き（柄 → 刃先。上から見て）
+        Vector3? knifeLastPoint;
+        Vector2 knifeLastPointer;
+        float knifeLastCut = -999;
+        readonly HashSet<string> knifeInside = new HashSet<string>(); // 今カーソルが上にある野菜（入った瞬間だけ切る）
+
+        /// <summary>マウスの包丁がオンか</summary>
+        public bool KnifeMode => knifeMode;
+
+        /// <summary>マウスの包丁をオン・オフする（T キー・テストのボタン）</summary>
+        public void ToggleKnifeMode()
+        {
+            knifeMode = !knifeMode;
+            knifeLastPoint = null;
+            knifeInside.Clear();
+            dragging = -1;
+            ReleasePan();
+            ReleaseGrabbed();
+            draggingProp = null;
+            grabbedDoor = null;
+            if (!knifeMode && sender != null) sender.KnifeHidden();
+            if (knifeMode && demo != null) demo.StopByUser();
+        }
+
+        /// <summary>包丁をカーソルの所へ。野菜の上にすばやく入ったら切る</summary>
+        void MoveMouseKnife(Camera camera, Vector2 pointer)
+        {
+            Ray ray = camera.ScreenPointToRay(pointer);
+            Vector3 point;
+            if (TryHitKitchen(ray, out RaycastHit hit)) point = hit.point;
+            else if (!TryPointOnPlane(camera, pointer, KitchenLayout.BoardCenter.y, out point)) return;
+
+            float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            bool hadLast = knifeLastPoint.HasValue;
+            Vector2 lastPointer = hadLast ? knifeLastPointer : pointer;
+            float speed = hadLast ? Vector2.Distance(pointer, lastPointer) / dt : 0; // 画面の上の速さ（ピクセル/秒）
+            Vector3 swipe = Vector3.zero; // このフレームに動いた向き（上から見て）
+            if (hadLast)
+            {
+                swipe = point - knifeLastPoint.Value;
+                swipe.y = 0;
+                if (swipe.magnitude > 0.002f) knifeDirection = Vector3.Slerp(knifeDirection, swipe.normalized, 0.5f).normalized;
+            }
+            knifeLastPoint = point;
+            knifeLastPointer = pointer;
+
+            // 切っている途中に通した分は、覚えておいて、終わったらすぐ切る（前は、まな板の部品が捨てていた。12-08）
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (pendingKnifeCut.HasValue)
+            {
+                var (center, direction, until) = pendingKnifeCut.Value;
+                if (Time.time > until) pendingKnifeCut = null;
+                else if (board == null || !board.IsSlicing)
+                {
+                    pendingKnifeCut = null;
+                    CutAt(center, direction);
+                    return;
+                }
+            }
+            SendKnifeAt(point);
+
+            // 野菜の上を通ったか。前のフレームのカーソルの位置から今の位置までを、細かく区切って全部調べる
+            // （すばやく動かすと 1 フレームで 100 ピクセル以上進み、半分になった小さなかけらを飛びこえていた。12-08）。
+            // カーソルの光線が、野菜の形を囲む箱を通ったかで見る（まな板に当たった点で見ると、野菜の奥を通ったことになる）
+            int steps = Mathf.Clamp(Mathf.CeilToInt(Vector2.Distance(pointer, lastPointer) / 10f), 1, 40);
+            var rays = new List<Ray>();
+            for (int i = 1; i <= steps; i++) rays.Add(camera.ScreenPointToRay(Vector2.Lerp(lastPointer, pointer, (float)i / steps)));
+            var nowInside = new HashSet<string>();
+            string enteredKey = null;
+            System.Action cutTarget = null;
+            Vector3 targetCenter = point;
+            foreach (var (key, bounds, prepare) in KnifeTargets())
+            {
+                var grown = bounds;
+                grown.Expand(new Vector3(0.01f, 0.01f, 0.01f)); // 少しだけ広く（細い野菜でも当てやすく）
+                bool crossed = false;
+                foreach (var r in rays) if (grown.IntersectRay(r)) { crossed = true; break; }
+                if (!crossed) continue;
+                bool insideNow = grown.IntersectRay(ray);
+                if (insideNow) nowInside.Add(key);
+                // 入った（または、このフレームで通りぬけた）物。最初の 1 つの真ん中に刃の線を通す。
+                // 刃の線にふれたかけらは、まな板の部品が全部いっしょに切る
+                if (!knifeInside.Contains(key) && enteredKey == null)
+                {
+                    enteredKey = key;
+                    cutTarget = prepare;
+                    targetCenter = new Vector3(bounds.center.x, point.y, bounds.center.z);
+                }
+            }
+            knifeInside.Clear();
+            knifeInside.UnionWith(nowInside);
+
+            float fast = 400f * Mathf.Max(1f, Screen.height / 1080f); // ゆっくりボタンへ動かしても切れないように
+            if (enteredKey == null || speed < fast || Time.time - knifeLastCut < 0.25f) return;
+            Vector3 cutDirection = swipe.magnitude > 0.002f ? swipe.normalized : knifeDirection; // その瞬間の動きの向きで切る
+            cutTarget?.Invoke(); // コンロの野菜なら、まな板の野菜に変える
+            if (board != null && board.IsSlicing)
+            {
+                pendingKnifeCut = (targetCenter, cutDirection, Time.time + 1.5f); // 切っている途中：終わったら切る
+                return;
+            }
+            CutAt(targetCenter, cutDirection);
+        }
+
+        (Vector3 center, Vector3 direction, float until)? pendingKnifeCut;
+
+        /// <summary>刃の線が center を通り、向きが direction になるように包丁を置いて、振り下ろす（刃の線にそって切れる）</summary>
+        void CutAt(Vector3 center, Vector3 direction)
+        {
+            knifeDirection = direction;
+            SendKnifeAt(center);
+            sender.Swing(); // 振り下ろす → 刃の線にそって切れる（包丁がトンと下りる）
+            knifeLastCut = Time.time;
+        }
+
+        /// <summary>刃の真ん中が point、刃の向きが knifeDirection になるように、包丁の位置（刃先・柄）を送る</summary>
+        void SendKnifeAt(Vector3 point)
+        {
+            Vector3 origin = KitchenLayout.BoardToWorld(0, 0);
+            Vector3 alongU = KitchenLayout.BoardToWorld(1, 0) - origin;
+            Vector3 alongV = KitchenLayout.BoardToWorld(0, 1) - origin;
+            Vector2 Uv(Vector3 p) => new Vector2(Vector3.Dot(p - origin, alongU) / alongU.sqrMagnitude, Vector3.Dot(p - origin, alongV) / alongV.sqrMagnitude);
+            Vector2 tip = Uv(point + knifeDirection * 0.06f), grip = Uv(point - knifeDirection * 0.09f);
+            sender.KnifePosition(tip.x, tip.y, grip.x, grip.y);
+        }
+
+        /// <summary>包丁で切れる物：(見分ける名前, 形を囲む箱, 切る前にすること)</summary>
+        IEnumerable<(string key, Bounds bounds, System.Action prepare)> KnifeTargets()
+        {
+            if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
+            if (board != null && !board.IsCut && board.Root != null && board.Root.childCount > 0 && TryBounds(board.Root, out Bounds whole))
+                yield return ("board", whole, null);
+            if (board != null && board.IsCut)
+            {
+                foreach (var half in board.Halves)
+                {
+                    if (half == null || !TryBounds(half, out Bounds b)) continue;
+                    yield return ("piece" + half.GetInstanceID(), b, null);
+                }
+            }
+            if (pan == null) pan = FindAnyObjectByType<PanView>();
+            for (int i = 0; i < items.Count; i++)
+            {
+                Vector3 shown = ShownPosition(items[i]);
+                if (pan != null && pan.IsOverPan(shown)) continue; // フライパンの中の野菜は切らない
+                int index = i;
+                SeenItem item = items[i];
+                if (stoveItems == null) stoveItems = FindAnyObjectByType<StoveItemsView>();
+                Vector3 center = stoveItems != null ? stoveItems.ShownCenter(KitchenLayout.StoveAreaToWorld(item.X, item.Y)) : shown;
+                yield return ("item" + i + item.Item, new Bounds(center, Vector3.one * 0.06f), () =>
+                {
+                    // まな板の野菜（切れる野菜）にする。ShownPosition は物理で動いた今の位置
+                    int now = items.IndexOf(item);
+                    if (now >= 0) MakeBoardVegetable(now, ShownPosition(item));
+                });
+            }
+        }
+
         /// <summary>今まな板に出している野菜の名前</summary>
         public string BoardVegetable => boardKind >= 0 ? Kinds[boardKind] : null;
 
@@ -323,6 +495,11 @@ namespace Omamagoto.Testing
             if (mouse == null || camera == null) return;
             if (knobBusy) return; // つまみを回している
             Vector2 pointer = mouse.position.ReadValue();
+            if (knifeMode)
+            {
+                if (!TestButtonPanel.IsOverPanel(pointer)) MoveMouseKnife(camera, pointer);
+                return;
+            }
 
             if (holdingPan)
             {
@@ -988,8 +1165,18 @@ namespace Omamagoto.Testing
             bool onBoard = x >= KitchenLayout.BoardX && x <= KitchenLayout.BoardX + KitchenLayout.BoardWidth
                         && y >= KitchenLayout.BoardY && y <= KitchenLayout.BoardY + KitchenLayout.BoardDepth;
             if (!onBoard) return;
+            MakeBoardVegetable(index, world);
+        }
+
+        /// <summary>
+        /// コンロの野菜（items の index 番目）を、world の所で、まな板の野菜（切れる野菜）にする。
+        /// 前の丸ごとの野菜は、その場に残す（動かせる野菜にもどす）。切ったかけらは残す。焼け具合は引きつぐ
+        /// </summary>
+        void MakeBoardVegetable(int index, Vector3 world)
+        {
             if (board == null) board = FindAnyObjectByType<BoardVegetableView>();
             if (board == null) return;
+            float x = world.x * 1000, y = world.z * 1000;
 
             string kind = items[index].Item;
             // 焼いた野菜なら、その焼け具合をまな板の野菜に引きつぐ（12-07。前は生にもどった）
@@ -1251,7 +1438,7 @@ namespace Omamagoto.Testing
                 textStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
                 textStyle.normal.textColor = Color.white;
             }
-            const string help = "野菜のテスト：B で野菜を出す・X で減らす・左ドラッグで動かす・右クリックで消す・N でコンロの手前に出す・V で終わる（C で切る・A で入れる）\n" +
+            const string help = "野菜のテスト：B で野菜を出す・X で減らす・左ドラッグで動かす・右クリックで消す・N でコンロの手前に出す・T で包丁（カーソルを野菜の上にすばやく通すと切る）・V で終わる\n" +
                 "フライパン：左ドラッグで持つ・持ったままホイールで傾ける・すばやく左右に振ると中が跳ねる　皿・塩・こしょう・電子レンジも動かせる　電子レンジの扉はつかんで引く　つまみは回す";
             var area = new Rect(8, Screen.height - 56, 960, 48);
             GUI.Box(area, GUIContent.none);

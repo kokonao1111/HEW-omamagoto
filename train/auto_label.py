@@ -2,6 +2,8 @@
 """dataset/raw/<クラス名>/ の写真から YOLO 学習用データセット (dataset/yolo/) を自動生成する。
 
 前提: 1枚の写真に対象が1つ、背景は白い机など彩度の低いもの。
+      2026-12-08：色で枠を付けるクラスのうち、野菜（PIECE_CLASSES）は、離れたかけらごとに枠を付ける（2 つに割った野菜を
+      まとめて撮ってもよい）。ブロッコリーも色で枠を付ける（手で持ったカメラで撮っても、手や机が枠に入らない）
       「色のついた部分」を彩度で切り出して枠にし（--method sat）、YOLO 形式のラベルを書き出す。
       背景が単色でない写真は --method grabcut を試す。
       dataset/raw/_background/ の写真はラベル無し（何も無い机・手だけ など）として学習に混ぜる。
@@ -74,7 +76,17 @@ CLASS_COLORS = {
     "pepper": {"core": [(80, 90, 150, 255, 40, 145), (68, 88, 110, 255, 35, 110)], "extra": []},
     "lettuce": {"core": [(40, 82, 100, 255, 150, 255)], "extra": []},
     "knife": {"core": [(90, 100, 200, 255, 100, 255), (88, 98, 110, 255, 85, 140), (83, 92, 65, 255, 55, 120)], "extra": [(12, 35, 150, 255, 110, 255)]},  # 3 つ目はかげの刃。黄色い柄もくっつける
+    # 12-08：外付けのカメラ（EMEET・cam5）で、手で持って撮ったブロッコリーの色を数えた（色相 50〜74・彩度 76〜207・明るさ 113〜192）。
+    # 手のはだ（色相 0〜20・171〜177）・白い机（彩度が低い）は入らない。レタス（色相 76〜79）と近いので、色相は 75 まで
+    "broccoli": {"core": [(46, 75, 70, 255, 90, 255)], "extra": []},
 }
+# 12-08：かけらごとに枠を付けるクラス。2 つに割った野菜が離れて写っていたら、かけら 1 つ 1 つに枠を付ける
+# （前は 1 枚に 1 つの前提で、いちばん大きい塊にしか枠を付けなかった）。包丁は 1 本なので入れない
+PIECE_CLASSES = {"broccoli", "carrot", "pepper", "lettuce"}
+PIECE_MIN_RATIO = 0.3    # いちばん大きいかけらの、この割合より小さい塊は、かけらとみなさない（色のぶれ・小さなかげ）
+PIECE_JOIN_PX = 6        # 色の所どうしがこれ（COLOR_WORK の画素）より近ければ、同じかけら（割れ目の線・かげで分かれて見えただけ）
+# ほかのクラスの色が写っていないかを見るとき、見ないクラス（色が近く、自分の色をほかのクラスとまちがえるため）
+OTHER_CHECK_SKIP = {"lettuce": {"broccoli"}, "broccoli": {"lettuce"}}
 COLOR_WORK = (640, 360)  # 色を調べる大きさ
 COLOR_MIN_AREA = 250     # これより小さい色の塊は、ないものとする（COLOR_WORK の画素）
 # 包丁は、立てて横から見ると刃が細い線にしか写らないので、小さくても使う（12-01 夕方）
@@ -89,9 +101,30 @@ def color_mask(hsv, ranges):
     return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
 
 
+def piece_boxes(core, min_area):
+    """
+    色の所（core）を、かけらごとの枠に分ける（12-08）。色の所どうしが PIECE_JOIN_PX より近ければ同じかけら
+    （割れ目の線・かげで分かれて見えただけ）。枠の重なりでは決めない（ななめに並んだ 2 つのかけらは、離れていても四角い枠が重なる）。
+    いちばん大きいかけらの PIECE_MIN_RATIO より小さい塊は捨てる。[x0, y0, x1, y1] のリスト
+    """
+    r = max(1, PIECE_JOIN_PX // 2)
+    grown = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    count, labels = cv2.connectedComponents(grown)
+    found = []
+    for g in range(1, count):
+        ys, xs = np.nonzero((labels == g) & (core > 0))
+        if len(xs):
+            found.append((len(xs), [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]))
+    if not found:
+        return []
+    biggest = max(a for a, _ in found)
+    return [box for a, box in found if a >= max(PIECE_MIN_RATIO * biggest, min_area)]
+
+
 def color_box(img: np.ndarray, cls_name: str):
     """
-    クラスの色で枠を返す。("ok", 枠) / ("none", None) その色がない / ("mixed", None) ほかのおもちゃの色も大きく写っている
+    クラスの色で枠を返す。("ok", [枠, …]) / ("none", None) その色がない / ("mixed", None) ほかのおもちゃの色も大きく写っている。
+    PIECE_CLASSES のクラスは、離れたかけらごとに枠を返す（12-08）。ほかは枠 1 つ
     """
     rule = CLASS_COLORS[cls_name]
     h, w = img.shape[:2]
@@ -106,24 +139,44 @@ def color_box(img: np.ndarray, cls_name: str):
     if area < COLOR_MIN_AREA_BY_CLASS.get(cls_name, COLOR_MIN_AREA):
         return "none", None
     x, y, bw, bh = stats[biggest, :4]
+    if cls_name in PIECE_CLASSES:
+        boxes = piece_boxes(core, COLOR_MIN_AREA_BY_CLASS.get(cls_name, COLOR_MIN_AREA)) or [[x, y, x + bw, y + bh]]
+    else:
+        boxes = [[x, y, x + bw, y + bh]]
     # ほかのクラスの色が大きく写っていたら使わない（ラベルのない物が写っていると、それを「背景」と覚えてしまう）。
     # ただし、すぐとなり（にんじんの葉・包丁の柄など）は同じおもちゃなので数えない（にんじんの葉はピーマンの色に近い）
     away = np.full(core.shape, 255, np.uint8)
-    pad = max(12, int(0.3 * max(bw, bh)))
-    away[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad] = 0
+    for bx0, by0, bx1, by1 in boxes:
+        pad = max(12, int(0.3 * max(bx1 - bx0, by1 - by0)))
+        away[max(0, by0 - pad):by1 + pad, max(0, bx0 - pad):bx1 + pad] = 0
     for other, other_rule in CLASS_COLORS.items():
         # ほかの物の色は、いちばん目の範囲だけで数える（にんじんの 2 つ目の赤っぽい範囲は、手のはだも入ってしまい、
         # 手で持ったピーマンの写真を「まざった」として捨てていた。12-01 夕方）
-        if other != cls_name and cv2.countNonZero(color_mask(hsv, other_rule["core"][:1]) & away) > OTHER_LIMIT * area:
+        if other == cls_name or other in OTHER_CHECK_SKIP.get(cls_name, ()):
+            continue
+        if cv2.countNonZero(color_mask(hsv, other_rule["core"][:1]) & away) > OTHER_LIMIT * area:
             return "mixed", None
-    box = [x, y, x + bw, y + bh]
+    sx, sy = w / COLOR_WORK[0], h / COLOR_WORK[1]
+    found = []
+    for box in boxes:
+        box = finish_color_box(hsv, rule, cls_name, box)
+        if box is not None:
+            found.append((int(box[0] * sx), int(box[1] * sy), int(box[2] * sx), int(box[3] * sy)))
+    if not found:
+        return "none", None
+    return "ok", found
+
+
+def finish_color_box(hsv, rule, cls_name, box):
+    """枠 1 つの仕上げ（包丁の確かめ・葉や柄をくっつける・はしの小さな枠を捨てる）。COLOR_WORK の画素。使わないなら None"""
+    x, y, bw, bh = box[0], box[1], box[2] - box[0], box[3] - box[1]
     # 包丁：かげの刃の色（3 つ目の範囲）はフライパンのふちにも出るので、そばに黄色い柄か、はっきりした刃の色（1・2 つ目）が
     # なければ使わない（包丁が写っていない写真で、フライパンのふちに枠が付いた。12-01 夕方）
     if cls_name == "knife":
         sure = color_mask(hsv, rule["core"][:2] + rule["extra"])
         pad = 12
         if cv2.countNonZero(sure[max(0, y - pad):y + bh + pad, max(0, x - pad):x + bw + pad]) < 25:
-            return "none", None
+            return None
     # 葉・柄など、すぐとなりにある別の色の部分もくっつける
     if rule["extra"]:
         extra = color_mask(hsv, rule["extra"])
@@ -140,9 +193,8 @@ def color_box(img: np.ndarray, cls_name: str):
     cw, ch = COLOR_WORK
     at_edge = box[0] <= 2 or box[1] <= 2 or box[2] >= cw - 2 or box[3] >= ch - 2
     if at_edge and (box[2] - box[0]) * (box[3] - box[1]) < 0.01 * cw * ch:
-        return "none", None
-    sx, sy = w / COLOR_WORK[0], h / COLOR_WORK[1]
-    return "ok", (int(box[0] * sx), int(box[1] * sy), int(box[2] * sx), int(box[3] * sy))
+        return None
+    return box
 
 
 def camera_key(path: Path):
@@ -290,6 +342,7 @@ def main():
     print(f"枠付けの方法: {method}")
 
     skipped = []
+    multi_box = [0]  # かけらごとに枠を 2 つ以上付けた写真の数（12-08）
     color_skipped = {"none": 0, "mixed": 0}  # 色で枠を付けられず、使わなかった写真
 
     def list_photos(d: Path):
@@ -326,8 +379,10 @@ def main():
         if cls_idx is None:  # 背景画像: ラベル無し（空ファイル）
             label_path.write_text("")
             return
+        boxes = None  # 色で付けた枠（かけらごとに複数。12-08）
+        box = None
         if color_result == "ok":
-            box = color_found
+            boxes = color_found
         elif args.full:
             box = None
         elif method == "diff" and (bg_refs.get(camera_key(src)) is not None or camera_key(src) is None) \
@@ -342,17 +397,22 @@ def main():
         else:
             box = grabcut_box(img)
         color = (60, 220, 90)
-        if box is None:
-            m = 0.02
-            box = (int(w * m), int(h * m), int(w * (1 - m)), int(h * (1 - m)))
-            color = (60, 60, 255)
-            fallback += 1
-        x0, y0, x1, y1 = box
-        cx, cy, bw, bh = (x0 + x1) / 2 / w, (y0 + y1) / 2 / h, (x1 - x0) / w, (y1 - y0) / h
-        label_path.write_text(f"{cls_idx} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}\n")
-        # 確認用プレビュー
-        pv = img.copy()
-        cv2.rectangle(pv, (x0, y0), (x1, y1), color, 3)
+        if boxes is None:
+            if box is None:
+                m = 0.02
+                box = (int(w * m), int(h * m), int(w * (1 - m)), int(h * (1 - m)))
+                color = (60, 60, 255)
+                fallback += 1
+            boxes = [box]
+        lines = []
+        pv = img.copy()  # 確認用プレビュー
+        for x0, y0, x1, y1 in boxes:
+            cx, cy, bw, bh = (x0 + x1) / 2 / w, (y0 + y1) / 2 / h, (x1 - x0) / w, (y1 - y0) / h
+            lines.append(f"{cls_idx} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}\n")
+            cv2.rectangle(pv, (x0, y0), (x1, y1), color, 3)
+        if len(boxes) > 1:
+            multi_box[0] += 1
+        label_path.write_text("".join(lines))
         pdir = PREVIEW / cls_name
         pdir.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(pdir / f"{stem}.jpg"), cv2.resize(pv, (w // 2, h // 2)), [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -378,6 +438,7 @@ def main():
     (OUT / "classes.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
     print(f"\nクラス: {names}")
     print(f"GrabCut 失敗→画像全体を枠にした枚数: {fallback}（dataset/preview/ の赤い枠）")
+    print(f"かけらごとに枠を 2 つ以上付けた写真: {multi_box[0]} 枚（2 つに割った野菜など）")
     print(f"色で枠を付けられず使わなかった写真：その色がない {color_skipped['none']} 枚・ほかのおもちゃがまざった {color_skipped['mixed']} 枚")
     if skipped:
         print(f"読めずに飛ばした写真: {len(skipped)} 枚（iCloud から Mac にダウンロードされていない可能性。Finder で右クリック→「今すぐダウンロード」）")
