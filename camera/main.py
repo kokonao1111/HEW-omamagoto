@@ -60,6 +60,7 @@ def open_source(src, width, height):
 
 
 KNIFE_NAMES = ("包丁", "knife")
+STOVE_MARGIN_MM = 35  # 台の 4 すみを決めたとき、コンロの左はしからこの分（mm）より右は、コンロのカメラの受け持ち（veg_watch.py は u > -0.15 ＝ 230 × 0.15 ≒ 35 mm まで見る）
 VIEW_SCALE = 0.6  # 窓に出す大きさ。文字は縮めてから描く（大きいまま日本語を何回も描くと、1 回に 100 ms 以上かかった）
 _fonts = {}
 
@@ -257,7 +258,16 @@ def main():
             boxes = [(d.x1, d.y1, d.x2, d.y2) for d in list(dets) + list(veg)]
             pan = pan_finder(frame, region=table_region(calib), now=now, exclude=boxes)
         timing["鍋"] = time.time() - t0
-        on_board = [d for d in veg if calib.is_default or calib.zone_of(d.center) == "board"]
+        if calib.has_table:
+            # 台の 4 すみを決めたとき（12-08）：まな板の外でも、台の上の野菜なら本物と同じ場所に出す。
+            # コンロの上（とその手前）はコンロのカメラ（veg_watch.py）の受け持ちなので送らない（同じ野菜が 2 つ出ないように）
+            stove_left = calib.place("コンロ")[0] - STOVE_MARGIN_MM
+            on_board = [d for d in veg if calib.on_table(d.center) and calib.to_table(d.center)[0] < stove_left]
+            if "counter" in calib.corners:
+                # 台の空いている所を点でかこんだときは、その中とまな板の上だけ（床・人の服などを見ない）
+                on_board = [d for d in on_board if calib.zone_of(d.center) in ("counter", "board")]
+        else:
+            on_board = [d for d in veg if calib.is_default or calib.zone_of(d.center) == "board"]
         # フライパンの中に見える野菜は、コンロのカメラ（veg_watch.py）の受け持ちなので送らない。
         # 送ると、同じ野菜が Unity のまな板とフライパンの両方に出た（12-01）
         if pan is not None:
@@ -269,9 +279,11 @@ def main():
         if on_board:
             d = max(on_board, key=lambda d: d.conf)  # Unity のまな板には 1 つだけ出るので、いちばん自信のある物
             u, v = calib.to_board(d.center)
+            if not calib.has_table:
+                u, v = min(max(u, 0.0), 1.0), min(max(v, 0.0), 1.0)  # まな板の 4 隅だけのときは、まな板の中におさめる
             if now - last_veg_sent >= 1 / args.rate or d.cls != board_veg:
-                sender.send({"event": "position", "item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3),
-                             "y": round(min(max(v, 0.0), 1.0), 3), "rot": 0.0, "visible": True})
+                sender.send({"event": "position", "item": d.cls, "x": round(u, 3),
+                             "y": round(v, 3), "rot": 0.0, "visible": True})
                 last_veg_sent = now
                 board_veg = d.cls
         elif board_veg:
@@ -294,7 +306,9 @@ def main():
                 cv2.circle(view, (int(tip[0]), int(tip[1])), 8, (0, 0, 255), -1)
             u, v = calib.to_board(d.center)
             zone = calib.zone_of(d.center) or "-"
-            labels.append((f"{d.cls} {d.conf:.2f} ({u:.2f},{v:.2f}) {zone}", (d.x1, max(0, d.y1 - 26)), color))
+            mm = calib.to_table(d.center)
+            where = f" 台 {mm[0]:.0f},{mm[1]:.0f}mm" if mm else ""  # 台の上の位置（台の 4 すみを決めたとき）
+            labels.append((f"{d.cls} {d.conf:.2f} ({u:.2f},{v:.2f}) {zone}{where}", (d.x1, max(0, d.y1 - 26)), color))
         for d in veg:
             if veg_detector is None:
                 continue  # 包丁と同じモデルの結果なので、上で描いた
@@ -315,13 +329,14 @@ def main():
             follower.status(),
             f"野菜: {len(veg)}（まな板の上 {len(on_board)}）   フライパン: {'見えている' if pan else '見えない'}   下向きの速さ: {swing.speed:+.1f}",
             *recent,
-            "c: キャリブレーション   b: まな板切り出し " + ("ON" if crop_board else "OFF") + "   q: 終了",
+            "c: キャリブレーション   a: 台の空いている所   b: まな板切り出し " + ("ON" if crop_board else "OFF") + "   q: 終了",
         ]
-        view = cv2.resize(view, None, fx=VIEW_SCALE, fy=VIEW_SCALE, interpolation=cv2.INTER_AREA)
-        texts = [(text, (x * VIEW_SCALE, y * VIEW_SCALE), color, 14) for text, (x, y), color in labels]
+        view_scale = VIEW_SCALE * 1280 / w  # 小さい映像（640×360 など）でも、窓は同じ大きさ（12-08）
+        view = cv2.resize(view, None, fx=view_scale, fy=view_scale, interpolation=cv2.INTER_AREA)
+        texts = [(text, (x * view_scale, y * view_scale), color, 14) for text, (x, y), color in labels]
         texts += [(line, (8, 8 + i * 19), (255, 255, 255), 15) for i, line in enumerate(lines)]
         if calib.is_default:
-            texts.append(("キャリブレーション未設定（c キー）", (8, h * VIEW_SCALE - 28), (60, 210, 255), 17))
+            texts.append(("キャリブレーション未設定（c キー）", (8, h * view_scale - 28), (60, 210, 255), 17))
         view = draw_texts(view, texts)
         cv2.imshow(f"camera {source_name(args.camera)}", view)
         last_draw = time.time() - t_draw  # 表示にかかった時間（次の回に窓に出す）
@@ -339,6 +354,12 @@ def main():
             if ok:
                 follower.recalibrated(fresh)  # 決め直した 4 隅と今の映像を、新しい基準にする
             logic = GameLogic()
+        if key == ord("a"):
+            # 台の空いている所だけを、マウスでなぞってかき直す（12-08）
+            calib.run_counter_ui(cap)
+            ok, fresh = cap.read()
+            if ok:
+                follower.recalibrated(fresh)
         if key == ord("b"):
             crop_board = not crop_board
 
