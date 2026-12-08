@@ -202,3 +202,10 @@ func TestKeepsBatteryPerDevice(t *testing.T) {
 	k.Handle(msg(salt, 100, 1, Battery{Percent: 63}))
 	eq(t, k.Battery()[salt], int32(63))
 }
+
+func TestCameraItemsGoToUnity(t *testing.T) {
+	k := kitchen(t)
+	seen := []SeenItem{{Item: "pepper", X: 0.3, Y: 0.6}}
+	eq(t, k.HandleCamera(1, cam(1000, 1, Items{Zone: "stove", Items: seen})),
+		accepted(ItemsOut{Zone: "stove", Items: seen}))
+}

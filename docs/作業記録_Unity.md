@@ -22,6 +22,18 @@ Unity を作る PC の Claude が、やったことを書く。新しいもの�
 
 ## 記録
 
+### 2026-12-08 コンロのカメラ（0 番）の野菜を、サーバーが Unity へ流すようにした
+
+- **何が困っていたか**：コンロのカメラのプログラム（`camera/veg_watch.py`）は、見えている野菜のリストを `{"event":"items","zone":"stove","items":[{"item":"carrot","x":0.49,"y":0.69}]}` の形で `ws://localhost:9000/camera` へ送る。でも Go のサーバーは `items` を知らないイベントとして捨てていたので、Unity（`StoveItemsView`）に届かなかった。
+- **直したこと（ユーザーの了解：「サーバーを直す」）**：`server/` だけ。
+  - `event.go`：カメラの `items` を読む（`zone` と `items` が無い・`item` が空ならエラー）。画面へ送る `items` を作る（何も見えないときは `null` ではなく `[]`）。
+  - `kitchen.go`：届いた `items` をそのまま画面へ流す（鍋の状態は変えない）。
+  - `main.go`：`items` は 1 秒に何回も来るので、画面の表示には出さない（ログには残る）。
+  - テストを足した（`event_test.go`・`kitchen_test.go`）。`go test ./...` 全部 OK。`server/README.md` の表にも書いた。
+- **ためした**：サーバーを作り直して `--knob-too` で起動し直した。`.venv\Scripts\python camera\veg_watch.py --camera 0` を起動した。テスト用に `/screen` へつないで 6 秒聞くと、`items`（にんじん）が 52 回届いた（1 秒に約 9 回）。
+- **カメラの番号（12-08 のこの PC）**：0 番＝コンロのカメラ（上から台を見る Brio）。EMEET（センター）は MSMF で開く（`tools/run_msmf.py`）。
+- **気をつけること**：新しい `omamagoto-server.exe` は、Avast が調べるので、起動してから待ち受けるまで 1 分くらいかかることがある。
+
 ### 2026-12-08 学習用の写真を、1 回押して 100 枚撮る（EMEET）
 
 - ユーザー「今は何枚撮って、また何枚撮る、みたいな感じ。もっと効率よく学習させたいから、一気に 100 枚撮るとかさせたい」

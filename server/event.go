@@ -161,6 +161,20 @@ type Swing struct{ Item string }
 // Hand は手が映っているか
 type Hand struct{ Present bool }
 
+// Items はカメラに今見えている物の一覧（2026-12-08）。コンロのカメラ（veg_watch.py）が、コンロの上の野菜を送る。
+// zone の上の位置（0〜1）。空なら何も見えていない
+type Items struct {
+	Zone  string
+	Items []SeenItem
+}
+
+// SeenItem は Items の 1 つ
+type SeenItem struct {
+	Item string  `json:"item"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+}
+
 func ParseCameraMessage(line string) (CameraMessage, error) {
 	f, err := objectFields(line)
 	if err != nil {
@@ -230,6 +244,20 @@ func cameraEvent(kind string, f fields) (CameraEvent, error) {
 		var e Swing
 		e.Item, err = need[string](f, "item")
 		return e, err
+	case "items":
+		var e Items
+		if e.Zone, err = need[string](f, "zone"); err != nil {
+			return nil, err
+		}
+		if e.Items, err = need[[]SeenItem](f, "items"); err != nil {
+			return nil, err
+		}
+		for _, it := range e.Items {
+			if it.Item == "" {
+				return nil, errors.New("items の item が無い")
+			}
+		}
+		return e, nil
 	case "hand":
 		var e Hand
 		e.Present, err = need[bool](f, "present")
@@ -264,6 +292,12 @@ type AddOut struct {
 
 // SwingOut は包丁を振り下ろした
 type SwingOut struct{ Item string }
+
+// ItemsOut はカメラに今見えている物の一覧。カメラから来たものをそのまま流す（2026-12-08）
+type ItemsOut struct {
+	Zone  string
+	Items []SeenItem
+}
 
 // SeasonOut は調味料が入った。item は役割の名前（salt・pepper）
 type SeasonOut struct {
@@ -324,6 +358,21 @@ func eventJSON(ev ServerEvent) any {
 			Event string `json:"event"`
 			Item  string `json:"item"`
 		}{"swing", e.Item}
+	case ItemsOut:
+		type item struct {
+			Item string `json:"item"`
+			X    jFloat `json:"x"`
+			Y    jFloat `json:"y"`
+		}
+		items := make([]item, 0, len(e.Items)) // 何も見えていないときも [] にする（null にしない）
+		for _, it := range e.Items {
+			items = append(items, item{it.Item, jFloat(it.X), jFloat(it.Y)})
+		}
+		return struct {
+			Event string `json:"event"`
+			Zone  string `json:"zone"`
+			Items []item `json:"items"`
+		}{"items", e.Zone, items}
 	case SeasonOut:
 		return struct {
 			Event   string `json:"event"`

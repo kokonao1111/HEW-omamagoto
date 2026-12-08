@@ -245,10 +245,10 @@ func now() string {
 	return time.Now().Format("15:04:05.000")
 }
 
-// describe は表示する文。位置は 1 秒に何十回も来るので表示しない（ログには残る）
+// describe は表示する文。位置・見えている物の一覧は 1 秒に何十回も来るので表示しない（ログには残る）
 func describe(ev ServerEvent) (string, bool) {
 	switch e := ev.(type) {
-	case PositionOut:
+	case PositionOut, ItemsOut:
 		return "", false
 	case CutOut:
 		return fmt.Sprintf("%s を切った（%d 個）", e.Item, e.Count), true

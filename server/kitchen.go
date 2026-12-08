@@ -132,7 +132,7 @@ func (k *Kitchen) Handle(msg DeviceMessage) Handled {
 	return Handled{Kind: NotForRole, Role: role}
 }
 
-// HandleCamera はカメラ（Python）からの 1 件。位置・切った・入れた・振り下ろしを Unity に流す。
+// HandleCamera はカメラ（Python）からの 1 件。位置・切った・入れた・振り下ろし・見えている物の一覧を Unity に流す。
 // source はつながりの番号。カメラのプログラムが複数でも、起動し直しても、つながりごとに seq を見る
 func (k *Kitchen) HandleCamera(source uint64, msg CameraMessage) Handled {
 	if seq, ok := k.cameraLast[source]; ok && msg.Seq <= seq {
@@ -151,6 +151,9 @@ func (k *Kitchen) HandleCamera(source uint64, msg CameraMessage) Handled {
 		return accepted(AddOut{Item: e.Item, Zone: e.Zone, Count: e.Count})
 	case Swing:
 		return accepted(SwingOut{Item: e.Item})
+	case Items:
+		// コンロのカメラが見ている野菜の一覧。そのまま Unity へ（2026-12-08。前は知らない種類として捨てていた）
+		return accepted(ItemsOut{Zone: e.Zone, Items: e.Items})
 	}
 	// 手の有無（Hand）は、あとで無操作のリセットに使う。Unity には出さない
 	return accepted()
