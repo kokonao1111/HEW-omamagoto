@@ -26,17 +26,17 @@ namespace Omamagoto.Kitchen
 
         /// <summary>
         /// 火の強さ 0〜3（切・弱・中・強）が始まる、つまみの角度（度。「消」から前から見て右回り）。
-        /// 本物のつまみ（device/ の KnobDetector）の境目と同じ（30 度で弱火がつき、75 度で中、120 度で強）。
+        /// 本物のつまみ（device/ の KnobDetector）の境目と同じ（15 度で弱火がつき、90 度で中、180 度で強。2026-12-15 に 30・75・120 度から変えた）。
         /// 前は昔のガステーブルのように「消が真上、左へ回すと強で火がつき、さらに回すと弱くなる」だった
         /// </summary>
-        public static readonly float[] KnobDegrees = { 0, 30, 75, 120 };
+        public static readonly float[] KnobDegrees = { 0, 15, 90, 180 };
 
-        /// <summary>つまみがいちばん回る角度（度。「消」から）</summary>
-        public const float KnobMaxDegrees = 180;
+        /// <summary>つまみがいちばん回る角度（度。「消」から）。180〜270 度は強のまま</summary>
+        public const float KnobMaxDegrees = 270;
 
         /// <summary>
-        /// つまみの角度（度）のときの炎の大きさ（0〜3 の小数）。30 度より手前は消えている。
-        /// 30 度で弱火（1）がつき、そこから回した分だけなめらかに強くなって、120 度で強火（3）
+        /// つまみの角度（度）のときの炎の大きさ（0〜3 の小数）。15 度より手前は消えている。
+        /// 15 度で弱火（1）がつき、そこから回した分だけなめらかに強くなって、180 度で強火（3）。その先は強火のまま
         /// </summary>
         public static float FlameAtAngle(float degrees)
         {
