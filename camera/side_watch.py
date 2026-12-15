@@ -93,11 +93,17 @@ class SideDepth:
         self.path = path
         self.near_mm, self.far_mm = near_mm, far_mm
         saved = json.loads(path.read_text(encoding="utf-8")).get("depth", {}) if path.exists() else {}
-        self.near = saved.get("near")  # {"y": 画素, "h": 画素}
+        self.near = saved.get("near")  # {"y": 画素, "h": 画素, "mm": 台の左はしからの mm（あれば、--near-mm より優先）}
         self.far = saved.get("far")
+        # 覚えた所の mm（センターのカメラで読んで、ファイルに書いた値。12-15）があれば、それを使う
+        if self.near and "mm" in self.near:
+            self.near_mm = float(self.near["mm"])
+        if self.far and "mm" in self.far:
+            self.far_mm = float(self.far["mm"])
 
     def remember(self, which, y, h):
-        setattr(self, which, {"y": float(y), "h": float(h)})
+        setattr(self, which, {"y": float(y), "h": float(h)})  # 置き直したので、前の mm は使わない
+        setattr(self, f"{which}_mm", NEAR_MM if which == "near" else FAR_MM)
         save_config(self.path, "depth", {"near": self.near, "far": self.far})
 
     @property
@@ -219,6 +225,9 @@ def main():
     ap.add_argument("--near-mm", type=float, default=NEAR_MM, help="n で覚えた所（一番右）の、台の左はしからの mm（目安）")
     ap.add_argument("--far-mm", type=float, default=FAR_MM, help="f で覚えた所（電子レンジの側面）の、台の左はしからの mm（目安）")
     args = ap.parse_args()
+    # Unity を見ているあいだ Windows が省エネで遅くしないように（センターが 1 秒に 7 回まで落ちた。12-15）
+    from win_fast import keep_fast
+    keep_fast()
     util.no_power_throttling()
 
     name = source_name(args.camera)
@@ -366,6 +375,17 @@ def main():
             Path(args.snapshot).mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(Path(args.snapshot) / f"side{name}.jpg"), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
         key = cv2.waitKey(1) & 0xFF
+        if key != 255:
+            print(f"キー: {chr(key) if 32 < key < 127 else key}", flush=True)  # キーが窓に届いているか（12-15）
+        # キーが窓に届かないとき（日本語入力がオンなど）のかわり：camera/captures/side<名前>_key.txt に n・f・c などの
+        # 1 文字を書くと、そのキーを押したことにする（読んだら消す。main.py と同じ。12-15）
+        key_file = ROOT / "camera" / "captures" / f"side{name}_key.txt"
+        if key == 255 and key_file.exists():
+            text = key_file.read_text(encoding="utf-8").strip()
+            key_file.unlink()
+            if text:
+                key = ord(text[0])
+                print(f"キー（ファイルから）: {text[0]}", flush=True)
         if key in (ord("q"), 27):
             break
         if key == ord("c"):

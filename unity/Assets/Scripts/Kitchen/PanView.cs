@@ -123,6 +123,43 @@ namespace Omamagoto.Kitchen
         {
             router.OnServe -= HandleServe;
             router.OnReset -= HandleReset;
+            SetPresent(true); // 次に動かすときは、ある状態から
+        }
+
+        // ---------------- 本物のフライパンがあるか（12-15） ----------------
+
+        GameObject physicsRoot;                                     // 当たり判定（BuildPhysicsShape で作る）
+        readonly List<Renderer> hiddenRenderers = new List<Renderer>(); // かくしたときに見えていた物（出すときに、これだけもどす）
+
+        /// <summary>フライパンが五徳の上にあるか（見えて、ぶつかる）。コンロのカメラが本物のフライパンを見ていないと false</summary>
+        public bool Present { get; private set; } = true;
+
+        /// <summary>
+        /// フライパンを出す・かくす（12-15。ユーザー「フライパンをまだ置いていないのにフライパンがある」）。
+        /// かくすと、見た目と当たり判定を消す（中の物は五徳の上に落ちる）。動き（焼ける・持つなど）は止めない
+        /// </summary>
+        public void SetPresent(bool present)
+        {
+            KitchenLayout.PanPresent = present;
+            if (present == Present) return;
+            Present = present;
+            if (!present)
+            {
+                hiddenRenderers.Clear();
+                foreach (var r in GetComponentsInChildren<Renderer>())
+                {
+                    if (!r.enabled) continue;
+                    r.enabled = false;
+                    hiddenRenderers.Add(r);
+                }
+                for (int i = inPan.Count - 1; i >= 0; i--) Forget(inPan[i]); // フライパンがないので焼けない
+            }
+            else
+            {
+                foreach (var r in hiddenRenderers) if (r != null) r.enabled = true;
+                hiddenRenderers.Clear();
+            }
+            if (physicsRoot != null) physicsRoot.SetActive(present);
         }
 
         // ---------------- ピースを受け取る・移す ----------------
@@ -644,6 +681,7 @@ namespace Omamagoto.Kitchen
 
             var root = new GameObject("PanPhysics").transform;
             root.SetParent(transform, false);
+            physicsRoot = root.gameObject;
 
             // 底（凸の円板）
             var bottom = new GameObject("Bottom");

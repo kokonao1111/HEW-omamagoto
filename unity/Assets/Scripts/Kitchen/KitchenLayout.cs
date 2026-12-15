@@ -131,7 +131,9 @@ namespace Omamagoto.Kitchen
         /// </summary>
         public static float StoveSurfaceZ(float x, float y)
         {
-            if (Distance(x, y, PanCenterMm.x, PanCenterMm.y) < PanInnerRadius) return PanFloorZ;  // ふちの内側
+            float fromPan = Distance(x, y, PanCenterMm.x, PanCenterMm.y);
+            if (PanPresent && fromPan < PanInnerRadius) return PanFloorZ;  // ふちの内側
+            if (!PanPresent && fromPan < TrivetRadiusMm) return TrivetTopZ; // フライパンがない：五徳の上（12-15）
             bool onStove = x >= StoveX && x <= StoveX + StoveWidth && y >= StoveY && y <= StoveY + StoveDepth;
             if (onStove) return StoveTopZ;
             // コンロの外：まな板の上・電子レンジの上（12-07。台のどこへでも置けるようにしたので、めりこまないように）
@@ -162,6 +164,15 @@ namespace Omamagoto.Kitchen
 
         /// <summary>電子レンジの扉が開いているか（MicrowaveDoorView が入れる）。開いていれば、庫内に物を入れられる</summary>
         public static bool MicrowaveDoorOpen;
+
+        /// <summary>
+        /// フライパンが五徳の上にあるか（PanView.SetPresent が入れる。12-15）。コンロのカメラが本物のフライパンを見ていないときは false。
+        /// false のときは、フライパンの所に置いた物は五徳の上にのる
+        /// </summary>
+        public static bool PanPresent = true;
+
+        /// <summary>五徳の上で、物がのる範囲の半径（mm。五徳の輪の外側。PanPlacement と同じ）</summary>
+        public const float TrivetRadiusMm = 92;
 
         /// <summary>コンロのあたりの位置 u・v で、台の上におさまる範囲（u：台の左はし〜右はし、v：台の手前〜奥）</summary>
         public static Vector2 ClampToTable(float u, float v)

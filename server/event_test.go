@@ -195,6 +195,9 @@ func TestParsesCameraItems(t *testing.T) {
 	// camera/veg_watch.py（コンロのカメラ）が出す形
 	m := parseCamera(t, `{ "device": "camera", "ts": 1, "seq": 9, "event": "items", "zone": "stove", "items": [ { "item": "pepper", "x": 0.3, "y": 0.6 }, { "item": "carrot", "x": 0.7, "y": 0.2 } ] }`)
 	eq(t, m.Event, Items{Zone: "stove", Items: []SeenItem{{Item: "pepper", X: 0.3, Y: 0.6}, {Item: "carrot", X: 0.7, Y: 0.2}}})
+	// 向き（rot）があれば受け取る（12-15）
+	m = parseCamera(t, `{ "device": "camera", "ts": 1, "seq": 11, "event": "items", "zone": "stove", "items": [ { "item": "carrot", "x": 0.7, "y": 0.2, "rot": 135.5 } ] }`)
+	eq(t, m.Event, Items{Zone: "stove", Items: []SeenItem{{Item: "carrot", X: 0.7, Y: 0.2, Rot: f64(135.5)}}})
 	// 何も映っていないとき（空のリスト）も受け付ける
 	m = parseCamera(t, `{ "device": "camera", "ts": 1, "seq": 10, "event": "items", "zone": "stove", "items": [] }`)
 	eq(t, m.Event, Items{Zone: "stove", Items: []SeenItem{}})
@@ -215,6 +218,12 @@ func TestStampedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 9, "event": "items", "zone": "stove", "items": [ { "item": "pepper", "x": 0.3, "y": 0.6 } ] }`)
+	// 向きがあれば、そのまま流す（12-15）
+	b, err = Stamp(ItemsOut{Zone: "stove", Items: []SeenItem{{Item: "carrot", X: 0.3, Y: 0.6, Rot: f64(-90)}}}, 1, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 11, "event": "items", "zone": "stove", "items": [ { "item": "carrot", "x": 0.3, "y": 0.6, "rot": -90 } ] }`)
 	// 空のときは null ではなく [] にする（Unity が「何も無い」と分かるように）
 	b, err = Stamp(ItemsOut{Zone: "stove"}, 1, 10)
 	if err != nil {

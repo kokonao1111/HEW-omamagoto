@@ -175,11 +175,13 @@ type Door struct {
 	Angle *float64
 }
 
-// SeenItem は Items の 1 つ
+// SeenItem は Items の 1 つ。Rot は上から見た向き（度。台の x 右 → y 奥 への左回り。position の rot と同じ）。
+// わかる物（にんじん など）だけ。無ければ出さない（2026-12-15）
 type SeenItem struct {
-	Item string  `json:"item"`
-	X    float64 `json:"x"`
-	Y    float64 `json:"y"`
+	Item string   `json:"item"`
+	X    float64  `json:"x"`
+	Y    float64  `json:"y"`
+	Rot  *float64 `json:"rot,omitempty"`
 }
 
 func ParseCameraMessage(line string) (CameraMessage, error) {
@@ -380,13 +382,14 @@ func eventJSON(ev ServerEvent) any {
 		}{"swing", e.Item}
 	case ItemsOut:
 		type item struct {
-			Item string `json:"item"`
-			X    jFloat `json:"x"`
-			Y    jFloat `json:"y"`
+			Item string  `json:"item"`
+			X    jFloat  `json:"x"`
+			Y    jFloat  `json:"y"`
+			Rot  *jFloat `json:"rot,omitempty"` // 向き（わかる物だけ。12-15）
 		}
 		items := make([]item, 0, len(e.Items)) // 何も見えていないときも [] にする（null にしない）
 		for _, it := range e.Items {
-			items = append(items, item{it.Item, jFloat(it.X), jFloat(it.Y)})
+			items = append(items, item{it.Item, jFloat(it.X), jFloat(it.Y), one(it.Rot)})
 		}
 		return struct {
 			Event string `json:"event"`

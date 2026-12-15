@@ -44,6 +44,7 @@ from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
 from camera_source import open_or_exit  # noqa: E402
 from color_check import Steady, keep_right_colors  # noqa: E402
+from veg_orient import carrot_angle  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "camera" / "config" / "veg_stove.json"
@@ -58,6 +59,7 @@ STOVE_Y, STOVE_DEPTH = 20, 300
 PAN_CENTER = (0.5, (STOVE_Y + STOVE_DEPTH / 2) / (STOVE_Y + STOVE_DEPTH))
 # Unity のコンロの横幅とフライパンの半径（mm。KitchenLayout.StoveWidth・PanRadius と同じ）
 STOVE_WIDTH, PAN_RADIUS = 230, 90
+STOVE_TOP_MM = (230, 240)  # 4 すみでかこんだコンロの天板の 横・奥行き（mm。table_layout.json のコンロ。向きの角度を出すのに使う。12-15）
 # コンロのカメラが受け持つ範囲（Unity のコンロのあたりの u・v。コンロの前の台もふくむ）。
 # u が -0.15 より小さい（コンロの左はしから 35 mm より左＝まな板のほう）物は、センターのカメラの受け持ち
 STOVE_AREA_U = (-0.15, 1.15)
@@ -385,6 +387,9 @@ def main():
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args()
+    # Unity を見ているあいだ Windows が省エネで遅くしないように（センターが 1 秒に 7 回まで落ちた。12-15）
+    from win_fast import keep_fast
+    keep_fast()
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
 
     cap = open_camera(args.camera, args.width, args.height)
@@ -435,12 +440,33 @@ def main():
             u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and not args.no_pan_anchor else mapping.to_stove(d.center)
             # コンロのあたり（コンロの前の台もふくむ）の野菜だけを送る。まな板のほうに寄った物は、センターのカメラ（main.py）の受け持ち
             # （送ると、同じ野菜が Unity のまな板とコンロの両方に出た。12-01）。はじめフライパンの中だけにしたら、コンロの前に置いた野菜が出なかった
-            if pan is not None and not args.no_pan_anchor and not (STOVE_AREA_U[0] <= u <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= v <= STOVE_AREA_V[1]):
+            # フライパンがないときも同じ範囲で判定する（前はフライパンが見えるときだけで、映像の上のはしに写った
+            # まな板のにんじんを、コンロの手前に送っていた。12-15）。4 隅がなければ u・v は 0〜1 なので、いつも範囲の中
+            # 範囲は、いつもコンロの 4 すみからの位置で見る（フライパンを目印にした位置は、フライパンから遠い所でずれて、
+            # まな板のにんじんを「コンロの奥 (0.64, 0.82)」として送っていた。12-15）
+            au, av = mapping.to_stove(d.center)
+            if not (STOVE_AREA_U[0] <= au <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= av <= STOVE_AREA_V[1]):
                 continue
             kept.append(d)
-            items.append({"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)})
+            item = {"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)}
+            # 向き（12-15。にんじんで、葉っぱが見えるときだけ）：コンロの天板の上の mm にして角度を出す（天板は台と同じ向き）
+            if d.cls == "carrot" and mapping.corners is not None:
+                def to_mm(p):
+                    a, b = mapping.to_stove_raw(p)
+                    return a * STOVE_TOP_MM[0], b * STOVE_TOP_MM[1]
+                rot = carrot_angle(frame, (d.x1, d.y1, d.x2, d.y2), to_mm)
+                if rot is not None:
+                    item["rot"] = round(rot, 1)
+            items.append(item)
         detections = kept
-        sender.send({"event": "items", "zone": "stove", "items": items})  # 見つけるたびに送る
+        # 本物のフライパンも送る（12-15）。Unity は、これが来ているあいだだけフライパンを出す（置いていないのに出ていた）。
+        # 野菜と同じ範囲の中だけ（コンロのあたりの外の黒い物は数えない）。画面の「見えている野菜」の数には入れない
+        sent = list(items)
+        if pan is not None:
+            pu, pv = mapping.to_stove(pan.center)
+            if STOVE_AREA_U[0] <= pu <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= pv <= STOVE_AREA_V[1]:
+                sent.append({"item": "pan", "x": round(min(max(pu, 0.0), 1.0), 3), "y": round(min(max(pv, 0.0), 1.0), 3)})
+        sender.send({"event": "items", "zone": "stove", "items": sent})  # 見つけるたびに送る
 
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)

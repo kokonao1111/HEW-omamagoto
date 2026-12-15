@@ -51,6 +51,7 @@ import util  # noqa: E402
 from alignment import CameraAlignment, transform_points  # noqa: E402
 from camera_source import open_or_exit, source_name  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
+from veg_orient import carrot_angle  # noqa: E402
 from sender import Sender  # noqa: E402
 from util import draw_lines  # noqa: E402
 
@@ -75,6 +76,7 @@ FRONT_ZONE = "microwave_front"  # Unity へ送る items の zone。x・y はこ�
 FRONT_ITEMS = ("broccoli", "carrot", "lettuce", "pepper")  # この所で送る物（学習モデルのクラスの名前）
 FRONT_MIN_CONF = 0.4
 FRONT_SEND_SECONDS = 0.1  # items を送る間かく（Unity は 1 秒届かないと消す）
+FRONT_SIZE_MM = (240, 170)  # この所の 横（電子レンジの横幅）・奥行き（台の手前から電子レンジの手前の面まで）mm。向きの角度用（12-15）
 FRONT_COLOR = (255, 255, 0)  # 画面にかく色（水色。センターの「空いている所」と同じ）
 # 見つけた物を画面に出すときの色（BGR。veg_watch.py と同じ色・包丁は紫）
 SEEN_COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255),
@@ -584,6 +586,7 @@ class FrontArea:
         if self.path.exists():
             self.reference_points = json.loads(self.path.read_text(encoding="utf-8")).get("points")
         self.items = []  # 今見えている物 [(名前, x, y, 枠)]
+        self.rots = []  # items と同じ順の向き（度。わからなければ None。12-15）
         self.center_items = 0  # センターのカメラに写る所にあったので送らなかった数（画面に出す）
         self.last_sent = 0.0
         self.sent_empty = True
@@ -640,9 +643,11 @@ class FrontArea:
         self.path.write_text(json.dumps({"points": self.reference_points}, indent=2), encoding="utf-8")
         print("電子レンジの前の所を決めた：", [[round(v) for v in p] for p in points])
 
-    def update(self, detections, door):
-        """学習モデルの結果から、この所の中にある野菜を集める（センターのカメラに写る所の物はのぞく）"""
+    def update(self, detections, door, frame=None):
+        """学習モデルの結果から、この所の中にある野菜を集める（センターのカメラに写る所の物はのぞく）。
+        frame があれば、にんじんの向き（葉っぱが見えるとき）も測る（12-15）"""
         self.items = []
+        self.rots = []  # items と同じ順の向き（度。わからなければ None）
         self.center_items = 0
         if not self.ready:
             return
@@ -660,6 +665,14 @@ class FrontArea:
                 self.center_items += 1  # センターが送る（同じ物が Unity に 2 つ出ないように）
                 continue
             self.items.append((d.cls, float(u), float(v), (d.x1, d.y1, d.x2, d.y2)))
+            rot = None
+            if frame is not None and d.cls == "carrot":
+                # この所の 0〜1 を mm にして角度を出す（横＝電子レンジの横幅、奥行き＝台の手前から電子レンジの手前の面まで）
+                def to_mm(p, to_unit=to_unit):
+                    a, b = cv2.perspectiveTransform(np.float32([[p]]), to_unit)[0][0]
+                    return float(a) * FRONT_SIZE_MM[0], float(b) * FRONT_SIZE_MM[1]
+                rot = carrot_angle(frame, (d.x1, d.y1, d.x2, d.y2), to_mm)
+            self.rots.append(rot)
 
     def send(self, server, now):
         """見えている物の一覧を送る（物があるあいだは 0.1 秒おき。なくなったら、空の一覧を 1 回）"""
@@ -672,7 +685,13 @@ class FrontArea:
             return
         if now - self.last_sent < FRONT_SEND_SECONDS:
             return
-        items = [{"item": name, "x": round(u, 3), "y": round(v, 3)} for name, u, v, _ in self.items]
+        items = []
+        for i, (name, u, v, _) in enumerate(self.items):
+            item = {"item": name, "x": round(u, 3), "y": round(v, 3)}
+            rot = self.rots[i] if i < len(self.rots) else None
+            if rot is not None:
+                item["rot"] = round(rot, 1)  # 向き（にんじんで葉っぱが見えるとき。12-15）
+            items.append(item)
         server.send_event({"event": "items", "zone": FRONT_ZONE, "items": items})
         self.last_sent = now
         self.sent_empty = False
@@ -1059,6 +1078,9 @@ def main():
                     help=f"テープの印：これより暗い所を「黒」とする（0〜255。既定 {DARK_VALUE}）。"
                          "テープが光を反射して灰色に写り、c で「テープが見つかりません」と出るときは上げる（2026-12-15 は 110）")
     args = ap.parse_args()
+    # Unity を見ているあいだ Windows が省エネで遅くしないように（センターが 1 秒に 7 回まで落ちた。12-15）
+    from win_fast import keep_fast
+    keep_fast()
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
     DARK_VALUE = args.dark
 
@@ -1132,7 +1154,7 @@ def main():
             carrot, taken, result_number = carrots.result()
             if result_number != last_result_number:  # 新しい結果が出たときだけ
                 loading.update(carrot, door, taken)
-                front.update(carrots.all_detections(), door)
+                front.update(carrots.all_detections(), door, frame)
                 last_result_number = result_number
             front.send(server, now=time.time())
         seen, pan = (carrots.all_detections(), carrots.latest_pan()) if detector is not None else ((), None)

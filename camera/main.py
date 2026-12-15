@@ -43,6 +43,7 @@ from logic import GameLogic  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import IN_PAN, PanFinder, pan_distance  # noqa: E402
 from swing_detect import SwingDetector  # noqa: E402
+from veg_orient import SteadyAngle, carrot_axis  # noqa: E402
 from sender import Sender  # noqa: E402
 import util  # noqa: E402
 from util import draw_lines, draw_text  # noqa: E402
@@ -111,6 +112,20 @@ def swing_point(dets, hand_list, last_point):
     return None, None
 
 
+PAN_TABLE_MARGIN_MM = 60  # フライパンのまん中は、台からこれだけ外まで（はみ出して置くこともあるので）
+
+
+def pan_on_table(calib, pan):
+    """フライパンのまん中が、台の上（電子レンジより右・台のはしから少し外まで）にあるか。台を決めていなければ True。
+    12-15：電子レンジの側面（センターの映像の右はし）の暗い所を、一瞬フライパンとまちがえたので"""
+    if not calib.has_table:
+        return True
+    x, y = calib.to_table(pan.center)
+    tw, td = calib.layout["台"]
+    mx, _, mw, _ = calib.place("電子レンジ")
+    return mx + mw <= x <= tw + PAN_TABLE_MARGIN_MM and -PAN_TABLE_MARGIN_MM <= y <= td + PAN_TABLE_MARGIN_MM
+
+
 def table_region(calib, grow=1.2):
     """フライパンを探す範囲：キャリブレーションした所（まな板・フライパン・皿）を全部かこむ形を、少し広げた所。
     キャリブレーションしていなければ None（映像全体。人の黒い服をまちがえることがある）"""
@@ -145,6 +160,9 @@ def main():
                     help="振り下ろし（swing）を送らない。真横のカメラ（side_watch.py）が送るとき（2 回数えないように。12-01）")
     ap.add_argument("--snapshot", default=None, help="このフォルダに 2 秒ごとに画面のスクリーンショット cam<N>.jpg を保存する（確認用）")
     args = ap.parse_args()
+    # Unity を見ているあいだ Windows が省エネで遅くしないように（センターが 1 秒に 7 回まで落ちた。12-15）
+    from win_fast import keep_fast
+    keep_fast(above_normal=True)
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
     snap_t = 0.0
 
@@ -180,6 +198,8 @@ def main():
     last_pos_sent = 0.0
     last_veg_sent = 0.0
     board_veg = None  # まな板の上に見えているとして送った野菜（見えなくなったら visible: false を送る）
+    veg_angle = SteadyAngle()  # まな板の野菜の向き（台の上の角度。x 右 → y 奥 への左回り。12-15）
+    veg_axis = None  # 画面に出す向きの矢印（体のまん中, 向きの先）
     recent = deque(maxlen=6)  # 画面に出す最近のイベント
     fps_t, fps = time.time(), 0.0
     is_video = args.source is not None
@@ -260,6 +280,10 @@ def main():
             # 学習モデルが見つけた野菜・包丁は、フライパンとまちがえない（こい緑のピーマンを選んでいた。12-01）
             boxes = [(d.x1, d.y1, d.x2, d.y2) for d in list(dets) + list(veg)]
             pan = pan_finder(frame, region=table_region(calib), now=now, exclude=boxes)
+            if pan is not None and not pan_on_table(calib, pan):
+                # 電子レンジの側面の暗い所などを、一瞬フライパンとまちがえた（12-15）。前の位置も忘れる（その近くを優先しないように）
+                pan = None
+                pan_finder.last = None
         timing["鍋"] = time.time() - t0
         if calib.has_table:
             # 台の 4 すみを決めたとき（12-08）：まな板の外でも、台の上の野菜なら本物と同じ場所に出す。
@@ -269,6 +293,11 @@ def main():
                 # コンロはかこまなければ入らないので、table_layout.json のコンロの位置では切らない
                 # （12-15：寸法がまだ仮で、まな板の右半分を「コンロ」として落としていた）
                 on_board = [d for d in veg if calib.on_counter_or_board(d.center)]
+                # コンロの左はしから 35 mm より右（コンロのまわり・手前）は、コンロのカメラの受け持ち。
+                # 空いている所の点がそこまでかこんでいて、両方のカメラが同じにんじんを送り、Unity に 2 つ出た（12-15）。
+                # table_layout.json のコンロは、12-15 に本物の場所（660 mm）に合わせたので、ここで切ってよい
+                stove_left = calib.place("コンロ")[0] - STOVE_MARGIN_MM
+                on_board = [d for d in on_board if calib.to_table(d.center)[0] < stove_left]
             else:
                 stove_left = calib.place("コンロ")[0] - STOVE_MARGIN_MM
                 on_board = [d for d in veg if calib.on_table(d.center) and calib.to_table(d.center)[0] < stove_left]
@@ -287,19 +316,34 @@ def main():
             u, v = calib.to_board(d.center)
             if not calib.has_table:
                 u, v = min(max(u, 0.0), 1.0), min(max(v, 0.0), 1.0)  # まな板の 4 隅だけのときは、まな板の中におさめる
+            # 向き（12-15。今はにんじんだけ）：体のまん中 → 葉っぱ の向きを、台の上の角度にする。
+            # Unity は rot = 0 で葉っぱが右（+x）、左回りに rot 度回す（BoardVegetableView：yaw = −rot）
+            if d.cls != board_veg:
+                veg_angle.reset()
+            veg_axis = carrot_axis(frame, (d.x1, d.y1, d.x2, d.y2)) if d.cls == "carrot" and calib.has_table else None
+            if veg_axis is not None:
+                (ax, ay), (bx, by) = calib.to_table(veg_axis[0]), calib.to_table(veg_axis[1])
+                veg_angle.update(float(np.degrees(np.arctan2(by - ay, bx - ax))), sure=veg_axis[2])
+            rot = veg_angle.value if d.cls == "carrot" and veg_angle.value is not None else 0.0
             if now - last_veg_sent >= 1 / args.rate or d.cls != board_veg:
                 sender.send({"event": "position", "item": d.cls, "x": round(u, 3),
-                             "y": round(v, 3), "rot": 0.0, "visible": True})
+                             "y": round(v, 3), "rot": round(float(rot), 1), "visible": True})
                 last_veg_sent = now
                 board_veg = d.cls
         elif board_veg:
             sender.send({"event": "position", "item": board_veg, "visible": False})
             board_veg = None
+            veg_axis = None
+            veg_angle.reset()
 
         # ---- デバッグ表示 ----
         t_draw = time.time()
         view = frame.copy()
         calib.draw(view)
+        if veg_axis is not None:  # にんじんの向き（体のまん中 → 葉っぱ。12-15）
+            (ax, ay), (bx, by) = veg_axis[0], veg_axis[1]
+            cv2.arrowedLine(view, (int(ax), int(ay)), (int(ax + (bx - ax) * 2.5), int(ay + (by - ay) * 2.5)),
+                            (255, 0, 255), 2, tipLength=0.3)
         if crop:
             cv2.rectangle(view, (int(crop[0]), int(crop[1])), (int(crop[2]), int(crop[3])), (255, 255, 255), 1)
         labels = []  # 枠の上の文字（あとで、縮めた画像にまとめて描く）

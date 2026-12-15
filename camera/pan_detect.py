@@ -79,7 +79,8 @@ ROBUST_TRIES = 150      # _robust_candidates：ふちの点を 6 つ選んでだ
 ROBUST_ON_EDGE = 0.06   # ふちからのずれがこれ以内（半径の割合）の点を「だ円の上」とする
 ROBUST_COVER = 0.75     # だ円のまわり 36 方向のうち、ふちが見えている方向の割合（画面の外の方向はのぞく）
 ROBUST_DARK = 0.85      # だ円の中の、黒い所の割合
-ROBUST_IN_FRAME = 18    # だ円のまわり 36 方向のうち、これだけは画面の中にあること（はしの影をまちがえないように）
+ROBUST_REST = 0.5       # robust でも見つからなかったら、この秒数は robust を休む（重いため。フライパンを置いてから見つかるまで、最大この秒数おくれる）
+ROBUST_IN_FRAME = 18   # だ円のまわり 36 方向のうち、これだけは画面の中にあること（はしの影をまちがえないように）
 
 
 def pan_distance(pan, point):
@@ -123,6 +124,7 @@ class PanFinder:
                          コンロのカメラ用（12-15）。人の黒い服がよく写るカメラ（電子レンジ・真横）では、服をまちがえたので使わない
         """
         self.robust = robust
+        self._robust_rest_until = 0.0
         self.dark_value = dark_value
         self.max_saturation = max_saturation
         self.min_area = min_area
@@ -173,8 +175,15 @@ class PanFinder:
                  for level in levels]
         best = self._choose([c for mask in masks for c in self._candidates(mask)], area_total, exclude, prefer)
         if best is None and self.robust:
-            # ふつうのやり方で見つからないときだけ（時間がかかるため。1 枚 35 ms くらい）
-            best = self._choose([c for mask in masks for c in self._robust_candidates(mask)], area_total, exclude, prefer)
+            # ふつうのやり方で見つからないときだけ（時間がかかるため。1 枚 16〜90 ms）。
+            # robust でも見つからなかったら、ROBUST_REST 秒は robust を休む（フライパンが台にないとき、毎回 90 ms かかり、
+            # センターが 1 秒に 7 回しか見られず、Unity がカクカクした。12-15）
+            import time
+            now = time.time()
+            if now >= self._robust_rest_until:
+                best = self._choose([c for mask in masks for c in self._robust_candidates(mask)], area_total, exclude, prefer)
+                if best is None:
+                    self._robust_rest_until = now + ROBUST_REST
         return best
 
     @staticmethod

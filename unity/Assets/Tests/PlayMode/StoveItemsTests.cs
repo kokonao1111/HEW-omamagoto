@@ -52,6 +52,62 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator itemsの向きrotで_上から見た向きが回る_向きが来なければそのまま()
+        {
+            // 12-15：カメラの角度は左回り（台の x 右 → y 奥）、Unity の Y 回転は右回り。rot 90 → Y −90
+            for (int i = 0; i < 30; i++)
+            {
+                sender.Items("microwave_front", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.5f, Rotation = 90 });
+                yield return null;
+            }
+            Transform carrot = view.Visible("carrot")[0];
+            Assert.Less(Mathf.Abs(Mathf.DeltaAngle(carrot.eulerAngles.y, -90)), 3f, $"向きが合っていない（{carrot.eulerAngles.y}）");
+
+            // 向きが届かない（丸い物・葉っぱが見えない）ときは、今の向きのまま
+            for (int i = 0; i < 10; i++)
+            {
+                sender.Items("microwave_front", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.5f });
+                yield return null;
+            }
+            Assert.Less(Mathf.Abs(Mathf.DeltaAngle(carrot.eulerAngles.y, -90)), 3f, "向きが届かないのに回った");
+        }
+
+        [UnityTest]
+        public IEnumerator コンロのカメラがフライパンを見ていなければ_フライパンなしで五徳の上にのる_カメラが止まるとある()
+        {
+            // 12-15 ユーザー「フライパンを置いていないのにフライパンがある」。本物のカメラの items（サーバーを通る）だけで決める
+            var camera = new LocalEventSender("server", routerObject.GetComponent<EventRouter>());
+            float panU = KitchenLayout.BurnerX / KitchenLayout.StoveWidth;
+            float centerV = (KitchenLayout.StoveY + KitchenLayout.StoveDepth / 2) / (KitchenLayout.StoveY + KitchenLayout.StoveDepth);
+            var pepper = new SeenItem { Item = "pepper", X = panU, Y = centerV };
+
+            camera.Items("stove", new SeenItem { Item = StoveItemsView.PanItem, X = panU, Y = centerV }, pepper);
+            yield return null;
+            Assert.IsTrue(KitchenLayout.PanPresent, "フライパンが見えているのに、ないことになった");
+            Assert.AreEqual(1, view.VisibleCount, "フライパンを野菜として出した");
+
+            // フライパンが見えなくなって、しばらくたつ → ない。フライパンの所の物は五徳の上にのる
+            float trivetTop = KitchenLayout.ToWorld(0, 0, KitchenLayout.TrivetTopZ).y;
+            Transform shape = view.Visible("pepper")[0];
+            bool onTrivet = false;
+            for (float waited = 0; waited < 3f && !onTrivet; waited += Time.deltaTime)
+            {
+                camera.Items("stove", pepper);
+                yield return null;
+                onTrivet = !KitchenLayout.PanPresent && Mathf.Abs(shape.position.y - trivetTop) < 0.001f;
+            }
+            Assert.IsTrue(onTrivet, $"フライパンなしで五徳の上にのらない（ある：{KitchenLayout.PanPresent}、高さ {shape.position.y}、五徳 {trivetTop}）");
+
+            // マウスのテストの items では変わらない
+            sender.Items("stove", pepper);
+            yield return null;
+            Assert.IsFalse(KitchenLayout.PanPresent, "マウスの items でフライパンが出た");
+
+            // カメラが止まる → ある（カメラなし・マウスのテストのとき）
+            yield return Wait.Until(() => KitchenLayout.PanPresent, 3, "カメラが止まっても、フライパンがないまま");
+        }
+
+        [UnityTest]
         public IEnumerator 電子レンジの前の所のitemsは_そこに出て_コンロの物と両方出る_空の一覧でそこだけ消える()
         {
             sender.Items("stove", new SeenItem { Item = "pepper", X = 0.1f, Y = 0.1f });

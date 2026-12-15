@@ -175,6 +175,61 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator 見えなくなると少しして丸ごとが消え_一瞬なら残り_また見えると出る()
+        {
+            // 12-15：まな板からコンロのほうへ動かしても残っていて、コンロのカメラの物と 2 つになった
+            sender.CarrotPosition(0.5f, 0.5f, 0);
+            yield return null;
+            Assert.AreEqual("carrot", view.Item);
+            Assert.Greater(view.Root.childCount, 0, "にんじんが出ていない");
+
+            // 一瞬かくれる（手でかくれた）だけなら、消えない
+            sender.CarrotHidden();
+            yield return Wait.RealSeconds(0.1f);
+            sender.CarrotPosition(0.5f, 0.5f, 0);
+            yield return Wait.RealSeconds(0.5f);
+            Assert.Greater(view.Root.childCount, 0, "一瞬かくれただけで消えた");
+
+            // 見えなくなったまま → 消える
+            sender.CarrotHidden();
+            yield return Wait.Until(() => view.Root.childCount == 0, 2, "見えなくなっても、まな板に残っている");
+
+            // また見える → 出る
+            sender.CarrotPosition(0.3f, 0.5f, 0);
+            yield return null;
+            Assert.Greater(view.Root.childCount, 0, "また見えたのに出ない");
+        }
+
+        [UnityTest]
+        public IEnumerator コンロのカメラが動いていれば_addでは飛ばさず_まな板の物を消すだけ()
+        {
+            // 12-15：コンロの上の物はコンロのカメラ（StoveItemsView）が出すので、飛ばすと同じ野菜が 2 つになった
+            var router = routerObject.GetComponent<EventRouter>();
+            var stoveObject = new GameObject("StoveItems");
+            stoveObject.SetActive(false);
+            var stove = stoveObject.AddComponent<StoveItemsView>();
+            TestFields.Set(stove, "router", router);
+            stoveObject.SetActive(true);
+            var camera = new LocalEventSender("server", router); // 本物のカメラの items は、サーバーを通る
+            try
+            {
+                yield return null;
+                camera.Items("stove", new SeenItem { Item = "pepper", X = 0.5f, Y = 0.5f });
+                yield return null;
+                Assert.IsTrue(stove.CameraWatchingStove, "コンロのカメラが動いていることになっていない");
+
+                sender.AddToPan(1);
+                yield return null;
+                Assert.AreEqual(0, view.Root.childCount, "まな板の丸ごとが残っている");
+                Assert.IsNull(GameObject.Find("pepper whole"), "フライパンへ飛ばした");
+            }
+            finally
+            {
+                Object.Destroy(stoveObject);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator positionでほかの野菜がのると入れかわり_フライパンの中は残る_resetで全部もどる()
         {
             yield return null;
