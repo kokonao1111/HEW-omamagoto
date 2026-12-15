@@ -60,7 +60,6 @@ def open_source(src, width, height):
 
 
 KNIFE_NAMES = ("包丁", "knife")
-STOVE_PAN_GROW = 1.8  # フライパンを探す範囲：コンロの 4 すみを、真ん中からこの倍に広げた所
 STOVE_MARGIN_MM = 35  # 台の 4 すみを決めたとき、コンロの左はしからこの分（mm）より右は、コンロのカメラの受け持ち（veg_watch.py は u > -0.15 ＝ 230 × 0.15 ≒ 35 mm まで見る）
 VIEW_SCALE = 0.6  # 窓に出す大きさ。文字は縮めてから描く（大きいまま日本語を何回も描くと、1 回に 100 ms 以上かかった）
 _fonts = {}
@@ -117,12 +116,9 @@ def table_region(calib, grow=1.2):
     キャリブレーションしていなければ None（映像全体。人の黒い服をまちがえることがある）"""
     if calib.is_default:
         return None
-    if "pan" in calib.clicked:
-        # コンロの 4 すみを決めたとき（k キー）：コンロのまわりだけで探す（12-15。台ぜんぶで探すと、電子レンジの横の板を
-        # フライパンとまちがえた）。フライパンはコンロからはみ出すので、1.8 倍に広げる（12-15 の映像でためした）
-        stove = np.float32(calib.corners["pan"])
-        center = stove.mean(axis=0)
-        return center + (stove - center) * STOVE_PAN_GROW
+    # 12-15：いったん「コンロの 4 すみのまわりだけ」で探すようにした（台ぜんぶで探すと、電子レンジの横の板をフライパンと
+    # まちがえたため）。でもフライパンはコンロとは別の物で、台のどこにでも置ける（ユーザー「コンロとフライパンはべつでしょ」）。
+    # 持ち手がつながっても見つける robust を入れたあと、台ぜんぶで探しても今の映像のフライパンに合ったので、台ぜんぶにもどした
     points = np.float32([p for pts in calib.corners.values() for p in pts])
     hull = cv2.convexHull(points).reshape(-1, 2)
     center = hull.mean(axis=0)
@@ -168,7 +164,7 @@ def main():
     if args.veg_model is None and not model_veg:
         args.veg_model = str(ROOT / "models" / "test_green.onnx")
     veg_detector = OnnxDetector(args.veg_model, args.veg_conf) if args.veg_model else None
-    pan_finder = PanFinder()
+    pan_finder = PanFinder(robust=True)  # robust：持ち手が奥の黒い物につながっても見つける（12-15）
     print("野菜のモデル:", (list(veg_detector.names.values()), veg_detector.device) if veg_detector else f"包丁と同じ {model_veg}")
     swing = SwingDetector(h)
     swing_last = None  # 振り下ろしを見ている点（前のフレーム）
@@ -354,8 +350,21 @@ def main():
             snap_t = now
             Path(args.snapshot).mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(Path(args.snapshot) / f"cam{source_name(args.camera)}.jpg"), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            # 線や文字のない元の映像（フライパンの見つけ方を調べる用。12-15）
+            cv2.imwrite(str(Path(args.snapshot) / f"cam{source_name(args.camera)}_raw.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
 
         key = cv2.waitKey(1) & 0xFF
+        if key != 255:
+            print(f"キー: {chr(key) if 32 < key < 127 else key}", flush=True)  # キーが窓に届いているか（12-15）
+        # キーが窓に届かないとき（日本語入力がオンなど）のかわり：camera/captures/cam<N>_key.txt に c・k・a などの 1 文字を書くと、
+        # そのキーを押したことにする（読んだら消す。12-15）
+        key_file = ROOT / "camera" / "captures" / f"cam{source_name(args.camera)}_key.txt"
+        if key == 255 and key_file.exists():
+            text = key_file.read_text(encoding="utf-8").strip()
+            key_file.unlink()
+            if text:
+                key = ord(text[0])
+                print(f"キー（ファイルから）: {text[0]}", flush=True)
         if key in (ord("q"), 27):
             break
         if key == ord("c"):

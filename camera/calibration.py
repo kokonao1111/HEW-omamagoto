@@ -22,7 +22,7 @@ import numpy as np
 
 from util import draw_lines
 
-ZONES = [("table", "台（キッチン台の 4 すみ）", False), ("board", "まな板", True), ("pan", "フライパン", False), ("plate", "皿", False)]  # (id, 表示名, 必須)
+ZONES = [("table", "台（キッチン台の 4 すみ）", False), ("board", "まな板", True), ("pan", "コンロ", False), ("plate", "皿", False)]  # (id, 表示名, 必須)。"pan" はコンロの場所（フライパンそのものではない。12-15）
 ZONE_COLORS = {"table": (255, 120, 255), "board": (80, 255, 120), "pan": (60, 180, 255), "plate": (255, 200, 80), "counter": (255, 255, 0)}
 COUNTER_NAME = "台の空いている所（点をいくつでも）"  # 最後の手順。まな板・コンロ以外の台の上を点でかこむ（12-08）
 
@@ -117,9 +117,12 @@ class Calibration:
             back = np.linalg.inv(self.H_table)
             bx, by, bw, bd = self.place("まな板")
             sx, sy, sw, sd = self.place("コンロ")
-            px, py, pw, pd = self.place("皿")
             cx, cy, r = sx + sw / 2, sy + sd / 2, PAN_RADIUS_MM
-            rects = {"board": (bx, by, bw, bd), "pan": (cx - r, cy - r, 2 * r, 2 * r), "plate": (px, py, pw, pd)}
+            # 皿は、台の配置から作らない（12-15。本物の台に皿がない。table_layout.json の仮の皿がまな板と重なり、
+            # まな板の上の野菜が「皿」と判定されていた（ユーザー「プレート表示あるから消して」）。皿は c でクリックしたときだけ）
+            if "plate" not in self.clicked:
+                self.corners.pop("plate", None)
+            rects = {"board": (bx, by, bw, bd), "pan": (cx - r, cy - r, 2 * r, 2 * r)}
             for zid, (x, y, rw, rd) in rects.items():
                 if zid in self.clicked:
                     continue
@@ -185,7 +188,9 @@ class Calibration:
         for zid, pts in self.corners.items():
             color = zone_color(zid)
             cv2.polylines(img, [np.int32(pts)], True, color, 2 if zid in self.clicked or self.is_default else 1)
-            cv2.putText(img, zid, (int(pts[0][0]) + 6, int(pts[0][1]) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)  # 小数でも描けるように（12-01）
+            # ゾーン "pan" はコンロの場所（フライパンそのものではない）。名前はサーバーに送るのでそのままにし、画面の字だけ stove にする（12-15）
+            label = "stove" if zid == "pan" else zid
+            cv2.putText(img, label, (int(pts[0][0]) + 6, int(pts[0][1]) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)  # 小数でも描けるように（12-01）
         return img
 
     # ---------- 対話式の設定 ----------

@@ -57,6 +57,31 @@ def ellipse_fit_score(contour, center, axes, angle, size, margin=3):
     return float(np.mean(error < 0.08))
 
 
+def clean_mask(mask):
+    """細い所（柄・すき間）を消して、中の光った所をうめる"""
+    h, w = mask.shape
+    size = max(5, int(0.02 * min(w, h)) | 1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size * 3, size * 3)))
+
+
+def ellipse_radius(ellipse, points):
+    """点が、だ円の真ん中から、ふちを 1 としてどれだけ離れているか（points：N×2）"""
+    (cx, cy), (a, b), angle = ellipse
+    t = np.deg2rad(angle)
+    dx, dy = points[:, 0] - cx, points[:, 1] - cy
+    x = (dx * np.cos(t) + dy * np.sin(t)) / max(a / 2, 1e-3)
+    y = (-dx * np.sin(t) + dy * np.cos(t)) / max(b / 2, 1e-3)
+    return np.sqrt(x * x + y * y)
+
+
+ROBUST_TRIES = 150      # _robust_candidates：ふちの点を 6 つ選んでだ円を作るのを、何回ためすか
+ROBUST_ON_EDGE = 0.06   # ふちからのずれがこれ以内（半径の割合）の点を「だ円の上」とする
+ROBUST_COVER = 0.75     # だ円のまわり 36 方向のうち、ふちが見えている方向の割合（画面の外の方向はのぞく）
+ROBUST_DARK = 0.85      # だ円の中の、黒い所の割合
+ROBUST_IN_FRAME = 18    # だ円のまわり 36 方向のうち、これだけは画面の中にあること（はしの影をまちがえないように）
+
+
 def pan_distance(pan, point):
     """点が、フライパン（だ円）の真ん中から、ふちを 1 としてどれだけ離れているか（1 より小さければ中）"""
     cx, cy = pan.center
@@ -84,7 +109,7 @@ def covered(box, boxes):
 
 class PanFinder:
     def __init__(self, dark_value=None, max_saturation=256, min_area=0.01, max_area=0.45,
-                 min_fill=0.72, min_roundness=0.3, hold_seconds=0.5, smooth=0.5):
+                 min_fill=0.72, min_roundness=0.3, hold_seconds=0.5, smooth=0.5, robust=False):
         """
         dark_value     : これより暗ければ「黒い」（0〜255）。None なら、映像ごとに明るさを 2 つの組に分けて決める（大津の方法）。
                          照明やカメラの明るさ合わせで、フライパンの内側が 60 にも 120 にもなるため（12-01 に見た）
@@ -94,7 +119,10 @@ class PanFinder:
         min_roundness  : 短い径 ÷ 長い径（ななめから見ると細くなる）
         hold_seconds   : 一瞬見えなくなっても、この秒数は前の位置を出す（手で隠れたときなど）
         smooth         : 位置のゆれをおさえる強さ（0 = そのまま、1 に近いほどゆっくり）
+        robust         : 持ち手やまわりの黒い所（床など）がくっついた形からも、ふちの点を選んでだ円を合わせる（_robust_candidates）。
+                         コンロのカメラ用（12-15）。人の黒い服がよく写るカメラ（電子レンジ・真横）では、服をまちがえたので使わない
         """
+        self.robust = robust
         self.dark_value = dark_value
         self.max_saturation = max_saturation
         self.min_area = min_area
@@ -141,28 +169,34 @@ class PanFinder:
         # 「黒い」の境目を何通りか試して、いちばんだ円らしく見えたものを使う
         # （照明やカメラの明るさ合わせで、フライパンの内側が 60 にも 120 にもなる。12-01 に見た）
         levels = [self.dark_value] if self.dark_value is not None else DARK_LEVELS
+        masks = [((hsv[..., 2] < level) & (hsv[..., 1] < self.max_saturation) & (limit > 0)).astype(np.uint8) * 255
+                 for level in levels]
+        best = self._choose([c for mask in masks for c in self._candidates(mask)], area_total, exclude, prefer)
+        if best is None and self.robust:
+            # ふつうのやり方で見つからないときだけ（時間がかかるため。1 枚 35 ms くらい）
+            best = self._choose([c for mask in masks for c in self._robust_candidates(mask)], area_total, exclude, prefer)
+        return best
+
+    @staticmethod
+    def _choose(candidates, area_total, exclude, prefer):
+        """候補から「広さ × だ円らしさ」がいちばん大きいものを選ぶ（前のフライパンの近くは優先）"""
         best, best_rank = None, 0.0
-        for level in levels:
-            mask = ((hsv[..., 2] < level) & (hsv[..., 1] < self.max_saturation) & (limit > 0)).astype(np.uint8) * 255
-            for pan, box, area in self._candidates(mask):
-                if exclude and covered(box, exclude):
-                    continue  # 野菜・包丁そのもの（こい緑のピーマン など）
-                rank = area / area_total * pan.score
-                if prefer is not None:
-                    reach = max(prefer.axes) / 2
-                    if np.hypot(pan.center[0] - prefer.center[0], pan.center[1] - prefer.center[1]) < reach:
-                        rank *= NEAR_LAST_BONUS
-                if rank > best_rank:
-                    best, best_rank = pan, rank
+        for pan, box, area in candidates:
+            if exclude and covered(box, exclude):
+                continue  # 野菜・包丁そのもの（こい緑のピーマン など）
+            rank = area / area_total * pan.score
+            if prefer is not None:
+                reach = max(prefer.axes) / 2
+                if np.hypot(pan.center[0] - prefer.center[0], pan.center[1] - prefer.center[1]) < reach:
+                    rank *= NEAR_LAST_BONUS
+            if rank > best_rank:
+                best, best_rank = pan, rank
         return best
 
     def _candidates(self, mask):
         """黒い所の中から、だ円らしい形を全部返す：[(Pan, かこむ四角（元の画素）, 広さ（縮めた画素）), ...]"""
         h, w = mask.shape
-        # 細い所（柄・すき間）を消して、中の光った所をうめる
-        size = max(5, int(0.02 * min(w, h)) | 1)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size * 3, size * 3)))
+        mask = clean_mask(mask)
 
         area_total = self._area_total
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -191,6 +225,78 @@ class PanFinder:
             pan = Pan(center=(cx / SCALE, cy / SCALE), axes=(a / SCALE, b / SCALE), angle=angle, score=score)
             x, y, bw, bh = cv2.boundingRect(contour)
             found.append((pan, (x / SCALE, y / SCALE, (x + bw) / SCALE, (y + bh) / SCALE), area))
+        return found
+
+    def _robust_candidates(self, mask):
+        """
+        持ち手や床がくっついた黒い形からも、フライパンのだ円を探す（12-15。コンロのカメラで、持ち手が左上の黒い床につながり、
+        形全体がだ円にならず見つからなかった）。輪郭の点から 6 つ選んでだ円を作るのを何回もためし、いちばん多くの点が乗るだ円を選ぶ。
+        ふちがまわりの方向の多くで見えていて、中がほとんど黒ければフライパンとする。返す物は _candidates と同じ形
+        """
+        h, w = mask.shape
+        mask = clean_mask(mask)
+        area_total = self._area_total
+        rng = np.random.default_rng(0)
+        longest = 2 * np.sqrt(self.max_area * area_total / np.pi) * 1.2
+        directions = np.linspace(-np.pi, np.pi, 36, endpoint=False) + np.pi / 36
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        found = []
+        for contour in contours:
+            if len(contour) < 20 or cv2.contourArea(contour) < self.min_area * area_total:
+                continue
+            points = contour.reshape(-1, 2).astype(np.float32)
+            points = points[(points[:, 0] > 2) & (points[:, 0] < w - 3) & (points[:, 1] > 2) & (points[:, 1] < h - 3)]
+            if len(points) < 20:
+                continue
+            sample = points if len(points) <= 400 else points[np.linspace(0, len(points) - 1, 400).astype(int)]
+            best, best_count = None, 0
+            for _ in range(ROBUST_TRIES):
+                try:
+                    ellipse = cv2.fitEllipse(sample[rng.choice(len(sample), 6, replace=False)])
+                except cv2.error:
+                    continue
+                a, b = ellipse[1]
+                if not (a > 0 and b > 0) or max(a, b) > longest or min(a, b) / max(a, b) < self.min_roundness:
+                    continue
+                count = int((np.abs(ellipse_radius(ellipse, sample) - 1) < ROBUST_ON_EDGE).sum())
+                if count > best_count:
+                    best, best_count = ellipse, count
+            if best is None:
+                continue
+            for _ in range(3):  # だ円の上の点だけで合わせ直す
+                on_edge = points[np.abs(ellipse_radius(best, points) - 1) < ROBUST_ON_EDGE]
+                if len(on_edge) < 10:
+                    break
+                refit = cv2.fitEllipse(on_edge)
+                if not (refit[1][0] > 0 and refit[1][1] > 0):
+                    break
+                best = refit
+            (cx, cy), (a, b), angle = best
+            major, minor = max(a, b), min(a, b)
+            ellipse_area = np.pi * a * b / 4
+            if minor / major < self.min_roundness or not (self.min_area * area_total <= ellipse_area <= self.max_area * area_total):
+                continue
+            # まわり 36 方向のうち、画面の中にあって、ふちが見えている方向の割合
+            t = np.deg2rad(angle)
+            ex = cx + (a / 2) * np.cos(directions) * np.cos(t) - (b / 2) * np.sin(directions) * np.sin(t)
+            ey = cy + (a / 2) * np.cos(directions) * np.sin(t) + (b / 2) * np.sin(directions) * np.cos(t)
+            in_frame = (ex >= 2) & (ex <= w - 3) & (ey >= 2) & (ey <= h - 3)
+            if in_frame.sum() < ROBUST_IN_FRAME:
+                continue
+            on_edge = points[np.abs(ellipse_radius(best, points) - 1) < ROBUST_ON_EDGE]
+            d = on_edge - (cx, cy)
+            xr = d[:, 0] * np.cos(t) + d[:, 1] * np.sin(t)
+            yr = -d[:, 0] * np.sin(t) + d[:, 1] * np.cos(t)
+            seen = set((((np.arctan2(yr / b, xr / a) + np.pi) / (2 * np.pi) * 36).astype(int) % 36).tolist())
+            cover = sum(1 for k in range(36) if in_frame[k] and k in seen) / in_frame.sum()
+            inside = np.zeros_like(mask)
+            cv2.ellipse(inside, best, 255, -1)
+            dark = cv2.countNonZero(cv2.bitwise_and(inside, mask)) / max(1, cv2.countNonZero(inside))
+            if cover < ROBUST_COVER or dark < ROBUST_DARK:
+                continue
+            pan = Pan(center=(cx / SCALE, cy / SCALE), axes=(a / SCALE, b / SCALE), angle=angle, score=float(cover))
+            box = ((cx - major / 2) / SCALE, (cy - major / 2) / SCALE, (cx + major / 2) / SCALE, (cy + major / 2) / SCALE)
+            found.append((pan, box, ellipse_area))
         return found
 
     @staticmethod

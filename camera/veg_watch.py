@@ -50,6 +50,7 @@ CONFIG_PATH = ROOT / "camera" / "config" / "veg_stove.json"
 REFERENCE_PATH = ROOT / "camera" / "config" / "veg_stove_reference.png"  # 4 隅を決めたときの映像（カメラのずれを合わせる用）
 FOLLOW_SECONDS = 2.0  # これだけおきに、カメラのずれを計算し直す
 SNAPSHOT_PATH = ROOT / "camera" / "captures" / "veg_view.jpg"  # 今の画面（1 秒ごとに上書き。窓が見えないときに確かめる用）
+RAW_SNAPSHOT_PATH = ROOT / "camera" / "captures" / "veg_raw.jpg"  # 同じときの元の映像
 CORNER_NAMES = ["左手前", "右手前", "右奥", "左奥"]
 # Unity のコンロ（KitchenLayout と同じ数字。2026-11-24 に実物の台に合わせた：1 口、台の手前から 20 mm の所から奥行き 300 mm）
 STOVE_Y, STOVE_DEPTH = 20, 300
@@ -339,12 +340,19 @@ def follow_status(mapping):
     return f"コンロの 4 隅：合わせられない（目印 {mapping.alignment.matches} 点。前の位置のまま）"
 
 
-def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=None):
+def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=None, seen=()):
     view = frame.copy()
     corners = mapping.corner_pixels()
     cv2.polylines(view, [np.int32(corners)], True, (0, 200, 255), 2)
     PanFinder.draw(view, pan)
     cv2.circle(view, corners[0], 14, (0, 0, 255), 3)  # 左手前の角
+    # Unity へ送らない物（包丁・コンロのあたりの外の野菜）も、見つけた物は細い枠で出す（12-15）
+    for d in seen:
+        if any(d is k for k in detections):
+            continue
+        color = COLORS.get(d.cls, (255, 0, 255))
+        cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 1)
+        cv2.putText(view, f"{d.cls} {d.conf:.2f}", (int(d.x1), max(20, int(d.y1) - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
     for d, item in zip(detections, items):
         color = COLORS.get(d.cls, (255, 255, 255))
         cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 3)
@@ -383,7 +391,7 @@ def main():
     detector = OnnxDetector(args.model, args.conf)
     print("学習モデル:", list(detector.names.values()), detector.device)
     mapping = StoveMapping((args.width, args.height))
-    pan_finder = PanFinder()  # 黒いフライパンを、色と形で見つける（学習モデルにはまだない。2026-12-01）
+    pan_finder = PanFinder(robust=True)  # 黒いフライパンを、色と形で見つける（学習モデルにはまだない。2026-12-01）。robust：持ち手が黒い床につながっても見つける（12-15）
     steady = Steady(frames=2)  # 野菜は、続けて 2 回見えたときだけ使う（一瞬だけのまちがいを捨てる）
     sender = CameraSender(args.server)
 
@@ -416,7 +424,8 @@ def main():
             follow_in_background(mapping, frame, following)
             last_follow = time.time()
         # 色が合わない枠は捨てる（フライパンの持ち手を一瞬ピーマンとまちがえた。12-01）
-        detections = best_per_kind([d for d in steady(keep_right_colors(frame, detector(frame))) if d.cls not in NOT_ITEMS], args.per_kind)
+        seen = steady(keep_right_colors(frame, detector(frame)))  # 見つけた物 全部（包丁も。画面に出すだけ。12-15）
+        detections = best_per_kind([d for d in seen if d.cls not in NOT_ITEMS], args.per_kind)
         # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）
         pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
         items = []
@@ -436,11 +445,12 @@ def main():
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)
         last_time = now
-        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps, pan)
+        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps, pan, seen)
         cv2.imshow(window, view)
         if time.time() - last_snapshot > 1.0:
             SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(SNAPSHOT_PATH), view)
+            cv2.imwrite(str(RAW_SNAPSHOT_PATH), frame)  # 線や文字のない元の映像（フライパンの見つけ方を調べる用。12-15）
             last_snapshot = time.time()
 
         key = cv2.waitKey(1) & 0xFF

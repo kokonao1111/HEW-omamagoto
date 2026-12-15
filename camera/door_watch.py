@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import util  # noqa: E402
 from alignment import CameraAlignment, transform_points  # noqa: E402
 from camera_source import open_or_exit, source_name  # noqa: E402
+from pan_detect import PanFinder  # noqa: E402
 from sender import Sender  # noqa: E402
 from util import draw_lines  # noqa: E402
 
@@ -75,6 +76,9 @@ FRONT_ITEMS = ("broccoli", "carrot", "lettuce", "pepper")  # この所で送る�
 FRONT_MIN_CONF = 0.4
 FRONT_SEND_SECONDS = 0.1  # items を送る間かく（Unity は 1 秒届かないと消す）
 FRONT_COLOR = (255, 255, 0)  # 画面にかく色（水色。センターの「空いている所」と同じ）
+# 見つけた物を画面に出すときの色（BGR。veg_watch.py と同じ色・包丁は紫）
+SEEN_COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255),
+               "lettuce": (120, 255, 160), "knife": (255, 0, 255)}
 CENTER_CALIB = CONFIG_DIR / "calib_cam4.json"  # センターのカメラの位置合わせ。そこに写る所の物は送らない（センターが送るので。12-15）
 FOLLOW_SECONDS = 1.0  # これだけおきに、カメラのずれを計算し直す
 DARK_VALUE = 75  # テープの印：これより暗い所を「黒」とする（0〜255）
@@ -758,6 +762,11 @@ class CarrotWorker:
         self.frame = None
         self.latest = (None, 0.0, 0)  # (にんじん, 調べた映像の時刻, 何回目の結果か)
         self.detections = []  # 見つけた物 全部（電子レンジの前の所で使う。12-15）
+        # フライパン（黒くて丸い物。学習モデルにはない）も、ここで探す（扉の判定を遅くしないように。12-15）。
+        # 探すのは pan_region（電子レンジの前の所の 4 すみ）の中だけ。うしろの黒い台などをまちがえないように
+        self.pan_finder = PanFinder()
+        self.pan_region = None
+        self.pan = None
         self.lock = threading.Lock()
         self.ready = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -780,14 +789,22 @@ class CarrotWorker:
                 self.ready.clear()
             detections = self.detector(frame)
             carrot = find_carrot(self.detector, frame, detections=detections)
+            region = self.pan_region
+            pan = None if region is None else self.pan_finder(
+                frame, region=region, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])
             count += 1
             with self.lock:
                 self.latest = (carrot, taken, count)
                 self.detections = detections
+                self.pan = pan
 
     def all_detections(self):
         with self.lock:
             return list(self.detections)
+
+    def latest_pan(self):
+        with self.lock:
+            return self.pan
 
 
 # ======================== Unity へ送る（サーバーの代わり） ========================
@@ -913,10 +930,17 @@ def open_camera(source, width, height):
     return open_or_exit(source, width, height)
 
 
-def draw(frame, door, server, carrot, loading, clicks, clicking, front=None):
-    """カメラの映像に、蝶番・扉の向き・今の角度・にんじんを重ねる"""
+def draw(frame, door, server, carrot, loading, clicks, clicking, front=None, seen=(), pan=None):
+    """カメラの映像に、蝶番・扉の向き・今の角度・にんじんを重ねる。
+    seen：学習モデルが見つけた物 全部（野菜・包丁）、pan：フライパン。名前つきの細い枠で出すだけ（12-15）"""
     view = frame.copy()
     door.draw(view)
+    for d in seen:
+        color = SEEN_COLORS.get(d.cls, (255, 255, 255))
+        cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 2)
+        cv2.putText(view, f"{d.cls} {d.conf:.2f}", (int(d.x1), max(20, int(d.y2) + 24)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+    PanFinder.draw(view, pan)
     if carrot is not None:
         cv2.rectangle(view, (int(carrot.x1), int(carrot.y1)), (int(carrot.x2), int(carrot.y2)), (0, 140, 255), 3)
     if front is not None:
@@ -1103,6 +1127,7 @@ def main():
             if limiter.should_send(smoothed):
                 server.send_door(smoothed)
         if detector is not None:
+            carrots.pan_region = front.points(door).tolist() if front.ready else None
             carrots.submit(frame)
             carrot, taken, result_number = carrots.result()
             if result_number != last_result_number:  # 新しい結果が出たときだけ
@@ -1110,7 +1135,8 @@ def main():
                 front.update(carrots.all_detections(), door)
                 last_result_number = result_number
             front.send(server, now=time.time())
-        view = draw(frame, door, server, carrot, loading, clicks, clicking["on"], front)
+        seen, pan = (carrots.all_detections(), carrots.latest_pan()) if detector is not None else ((), None)
+        view = draw(frame, door, server, carrot, loading, clicks, clicking["on"], front, seen, pan)
         cv2.imshow(window, view)
         if time.time() - last_snapshot > 1.0:  # 今の画面を 1 秒ごとに保存（窓が見えないときに、あとから確かめる用）
             SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
