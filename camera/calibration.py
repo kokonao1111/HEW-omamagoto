@@ -11,7 +11,7 @@
   台の 4 すみがカメラに映らないとき：台の手順で t キーを押すと、基準を「まな板」「皿」「コンロ」「電子レンジ」に変えられる。
   その物の 4 すみ（左手前 → 右手前 → 右奥 → 左奥）をクリックすると、table_layout.json のその物の場所から台の上の mm を計算する
   （基準の外は、のばして計算するので、基準が小さいほど遠くはずれやすい。table_layout.json のその物の場所を正しく測っておく）。
-  最後の手順「台の空いている所」：まな板・コンロ以外の台の上を、点をいくつでもクリックしてかこむ（ゾーン "counter"。3 点以上）。
+  最後の手順「台の空いている所」：まな板・コンロ以外の台の上を、点をいくつでもクリックしてかこむ（ゾーン "counter"。3 点以上）。n で次の所へ進むと、何か所でもかこめる（"counter2"、"counter3" …。12-15）。
   決めると、センターはこの中とまな板の上の野菜だけを送る（台の外の床・人の服などを見ない）。
 """
 import json
@@ -25,9 +25,25 @@ from util import draw_lines
 ZONES = [("table", "台（キッチン台の 4 すみ）", False), ("board", "まな板", True), ("pan", "フライパン", False), ("plate", "皿", False)]  # (id, 表示名, 必須)
 ZONE_COLORS = {"table": (255, 120, 255), "board": (80, 255, 120), "pan": (60, 180, 255), "plate": (255, 200, 80), "counter": (255, 255, 0)}
 COUNTER_NAME = "台の空いている所（点をいくつでも）"  # 最後の手順。まな板・コンロ以外の台の上を点でかこむ（12-08）
+
+
+def is_counter(zid):
+    """台の空いている所のゾーンか。何か所でもかこめる："counter"、"counter2"、"counter3" …（12-15）"""
+    return zid is not None and zid.startswith("counter")
+
+
+def counter_id(i):
+    """i 番目（0 から）の空いている所のゾーンの名前"""
+    return "counter" if i == 0 else f"counter{i + 1}"
+
+
+def zone_color(zid):
+    return ZONE_COLORS["counter"] if is_counter(zid) else ZONE_COLORS.get(zid, (200, 200, 200))
 CORNER_NAMES = ["左上", "右上", "右下", "左下"]
 TABLE_CORNER_NAMES = ["左手前", "右手前", "右奥", "左奥"]  # 台の前に立つ人から見た向き（映像の向きに関係なく）
-TABLE_REFERENCES = ["台", "まな板", "皿", "コンロ", "電子レンジ"]  # 台の手順でクリックする物（t キーで変える）
+TABLE_REFERENCES = ["台", "台（電子レンジの横から）", "まな板", "皿", "コンロ", "電子レンジ"]  # 台の手順でクリックする物（t キーで変える）
+# 「台（電子レンジの横から）」：センターのカメラに電子レンジの前が写らないとき（12-15）。台の、電子レンジの横（右はし）から
+# コンロの側のはしまでの 4 すみ（台の奥行きは全部）
 
 LAYOUT_PATH = Path(__file__).resolve().parent / "config" / "table_layout.json"
 PAN_RADIUS_MM = 90  # フライパン（おもちゃ）の半径。Unity の KitchenLayout.PanRadius と同じ
@@ -85,6 +101,10 @@ class Calibration:
         if name == "台":
             tw, td = self.layout["台"]
             return [0, 0, tw, td]
+        if name == "台（電子レンジの横から）":
+            tw, td = self.layout["台"]
+            mx, _, mw, _ = self.place("電子レンジ")
+            return [mx + mw, 0, tw - (mx + mw), td]
         return self.place(name)
 
     def _update_homography(self):
@@ -139,6 +159,16 @@ class Calibration:
         tw, td = self.layout["台"]
         return -margin <= t[0] <= tw + margin and -margin <= t[1] <= td + margin
 
+    def inside(self, pt, zid):
+        """点が、そのゾーン（zid）の中にあるか。ゾーンがなければ False"""
+        pts = self.corners.get(zid)
+        return pts is not None and cv2.pointPolygonTest(np.int32(pts), (float(pt[0]), float(pt[1])), False) >= 0
+
+    def on_counter_or_board(self, pt):
+        """かこんだ空いている所（何か所でも）か、まな板の上か。
+        zone_of（小さいゾーンが勝つ）だと、台の寸法から作った皿・フライパンの所がまな板に重なると、まな板の野菜を落としていた（12-15）"""
+        return any(self.inside(pt, k) for k in self.corners if is_counter(k) or k == "board")
+
     def zone_of(self, pt):
         """点がどのゾーンに入っているか（id）。どこにも入らなければ None。小さいゾーン優先"""
         best = None
@@ -153,16 +183,18 @@ class Calibration:
 
     def draw(self, img):
         for zid, pts in self.corners.items():
-            color = ZONE_COLORS.get(zid, (200, 200, 200))
+            color = zone_color(zid)
             cv2.polylines(img, [np.int32(pts)], True, color, 2 if zid in self.clicked or self.is_default else 1)
             cv2.putText(img, zid, (int(pts[0][0]) + 6, int(pts[0][1]) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)  # 小数でも描けるように（12-01）
         return img
 
     # ---------- 対話式の設定 ----------
-    def _draw_counter(self, cap, window, show, shown):
+    def _draw_counter(self, cap, window, show, shown, done=None):
         """台の空いている所を、点を 1 つずつクリックしてかこむ（前の点から一直線でつながる。マウスの先にも線がついてくる）。
         押したまま動かすと、なぞって書ける。Enter までは閉じない（最後とはじめは Enter でつなぐ）。
-        返す値：点のリスト（確定）、None（s：使わない）、False（q：中断）。shown は一緒に描くほかのゾーン"""
+        何か所でもかこめる（12-15）：n でこの所を閉じて、次の所をかこみ始める。done は、もうかこんだ所（a キーのとき今の分）。
+        返す値：かこんだ所のリスト（確定）、None（s：使わない）、False（q：中断）。shown は一緒に描くほかのゾーン"""
+        done = [list(d) for d in (done or [])]
         points = []
         strokes = []  # なぞり 1 回ごとの、始めの点の数（z で 1 回分もどす）
         drag = {"on": False, "at": None}  # at：今のマウスの位置（前の点からの線を出す）
@@ -181,6 +213,12 @@ class Calibration:
             elif ev == cv2.EVENT_LBUTTONUP:
                 drag["on"] = False
 
+        def close(pts):
+            """なぞった点は多いので、形を保ったまま減らす（2 画素までのずれ）"""
+            simple = cv2.approxPolyDP(np.int32(pts).reshape(-1, 1, 2), 2.0, True).reshape(-1, 2)
+            pts = simple if len(simple) >= 3 else np.int32(pts)
+            return [(int(x), int(y)) for x, y in pts]
+
         cv2.namedWindow(window)
         cv2.setMouseCallback(window, on_mouse)
         while True:
@@ -190,9 +228,11 @@ class Calibration:
             view = frame.copy()
             for prev, pts in shown.items():
                 if len(pts) >= 2:
-                    cv2.polylines(view, [np.int32(pts)], True, ZONE_COLORS.get(prev, (200, 200, 200)), 1)
+                    cv2.polylines(view, [np.int32(pts)], True, zone_color(prev), 1)
+            for pts in done:
+                cv2.polylines(view, [np.int32(pts)], True, color, 2)  # もうかこんだ所（閉じて描く）
             if len(points) >= 2:
-                cv2.polylines(view, [np.int32(points)], False, color, 2)  # Enter までは閉じない（三角にならないように。12-08）
+                cv2.polylines(view, [np.int32(points)], False, color, 2)  # Enter・n までは閉じない（三角にならないように。12-08）
             for i in strokes:
                 if i < len(points):
                     cv2.circle(view, points[i], 4, color, -1)  # クリックした点
@@ -201,40 +241,106 @@ class Calibration:
             if show > 1:
                 view = cv2.resize(view, None, fx=show, fy=show, interpolation=cv2.INTER_LINEAR)
             view = draw_lines(view, [
-                f"[{COUNTER_NAME}] 台のふちの角を、順にクリック（前の点から線がのびる。押したままなぞってもよい）",
-                "z: 1 つもどす   r: やり直し   Enter: 確定（最後とはじめをつなぐ）   s: 使わない   q: 中断",
+                f"[{COUNTER_NAME}] {len(done) + 1} か所目：台のふちの角を、順にクリック（押したままなぞってもよい）",
+                "n: この所を閉じて次の所へ   Enter: 全部確定   z: 1 つもどす   r: この所をやり直し   s: 使わない   q: 中断",
+                f"かこんだ所：{len(done)} か所",
             ], color=color)
             cv2.imshow(window, view)
             key = cv2.waitKey(15) & 0xFF
             if key == ord("r"):
                 points.clear()
                 strokes.clear()
-            elif key in (ord("z"), 8) and strokes:
-                del points[strokes.pop():]
+            elif key in (ord("z"), 8):
+                if strokes:
+                    del points[strokes.pop():]
+                elif done:
+                    done.pop()  # 今の所に点がなければ、前にかこんだ所を 1 つ消す
+            elif key == ord("n") and len(points) >= 3:
+                done.append(close(points))
+                points.clear()
+                strokes.clear()
             elif key == ord("s"):
                 return None
-            elif key in (13, 10) and len(points) >= 3:
-                # なぞった点は多いので、形を保ったまま減らす（2 画素までのずれ）
-                simple = cv2.approxPolyDP(np.int32(points).reshape(-1, 1, 2), 2.0, True).reshape(-1, 2)
-                pts = simple if len(simple) >= 3 else np.int32(points)
-                return [(int(x), int(y)) for x, y in pts]
+            elif key in (13, 10) and (len(points) >= 3 or (done and not points)):
+                if len(points) >= 3:
+                    done.append(close(points))
+                return done
             elif key in (ord("q"), 27):
                 return False
 
+    def _set_counters(self, zones, areas):
+        """zones（dict）の空いている所を、areas（かこんだ所のリスト）に入れかえる"""
+        for k in [k for k in zones if is_counter(k)]:
+            del zones[k]
+        for i, pts in enumerate(areas or []):
+            zones[counter_id(i)] = pts
+
     def run_counter_ui(self, cap, window="calibration"):
-        """台の空いている所だけを、かき直す（main.py の a キー）。ほかの位置合わせはそのまま"""
+        """台の空いている所だけを、かき直す（main.py の a キー）。ほかの位置合わせはそのまま。
+        今までにかこんだ所は残っていて、そこに足せる（z で消せる）"""
         show = max(1.0, 1280 / self.w)
-        shown = {k: v for k, v in self.corners.items() if k != "counter"}
-        result = self._draw_counter(cap, window, show, shown)
+        shown = {k: v for k, v in self.corners.items() if not is_counter(k)}
+        now = [v for k, v in sorted(self.corners.items(), key=lambda kv: kv[0]) if is_counter(k)]
+        result = self._draw_counter(cap, window, show, shown, done=now)
         cv2.destroyWindow(window)
         if result is False:
             return False
-        if result:
-            self.corners["counter"] = result
-            self.clicked.add("counter")
-        else:
-            self.corners.pop("counter", None)
-            self.clicked.discard("counter")
+        self._set_counters(self.corners, result)
+        self.clicked = {k for k in self.clicked if not is_counter(k)} | {k for k in self.corners if is_counter(k)}
+        self.save()
+        return True
+
+    def run_stove_ui(self, cap, window="calibration"):
+        """コンロ（ゾーン "pan"）の 4 すみだけを決め直す（main.py の k キー。12-15）。ほかの位置合わせはそのまま。
+        c だと台・まな板からやり直しになるので"""
+        clicks = []
+        show = max(1.0, 1280 / self.w)
+        color = ZONE_COLORS["pan"]
+
+        def on_mouse(ev, x, y, flags, _):
+            if ev == cv2.EVENT_LBUTTONDOWN and len(clicks) < 4:
+                clicks.append((int(round(x / show)), int(round(y / show))))
+
+        cv2.namedWindow(window)
+        cv2.setMouseCallback(window, on_mouse)
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            view = frame.copy()
+            for zid, pts in self.corners.items():
+                if zid != "pan" and zid in self.clicked:
+                    cv2.polylines(view, [np.int32(pts)], True, zone_color(zid), 1)
+            for i, p in enumerate(clicks):
+                cv2.circle(view, p, 6, color, -1)
+                if i:
+                    cv2.line(view, clicks[i - 1], p, color, 2)
+            if len(clicks) == 4:
+                cv2.line(view, clicks[3], clicks[0], color, 2)
+            if show > 1:
+                view = cv2.resize(view, None, fx=show, fy=show, interpolation=cv2.INTER_LINEAR)
+            nxt = CORNER_NAMES[len(clicks)] if len(clicks) < 4 else "Enter で確定"
+            view = draw_lines(view, [
+                f"[コンロ] の 4 隅を順にクリック: {nxt}",
+                "r: やり直し   Enter: 確定   s: コンロを消す   q: やめる（変えない）",
+            ], color=color)
+            cv2.imshow(window, view)
+            key = cv2.waitKey(30) & 0xFF
+            if key == ord("r"):
+                clicks.clear()
+            elif key in (13, 10) and len(clicks) == 4:
+                self.corners["pan"] = list(clicks)
+                self.clicked.add("pan")
+                break
+            elif key == ord("s"):
+                self.corners.pop("pan", None)
+                self.clicked.discard("pan")
+                break
+            elif key in (ord("q"), 27):
+                cv2.destroyWindow(window)
+                return False
+        cv2.destroyWindow(window)
+        self._update_homography()  # 消したときは、台の寸法から作り直す
         self.save()
         return True
 
@@ -262,7 +368,7 @@ class Calibration:
                     continue
                 view = frame.copy()
                 for prev, pts in new.items():
-                    cv2.polylines(view, [np.int32(pts)], True, ZONE_COLORS[prev], 2)
+                    cv2.polylines(view, [np.int32(pts)], True, zone_color(prev), 2)
                 for i, p in enumerate(clicks):
                     cv2.circle(view, p, 6, ZONE_COLORS[zid], -1)
                     if i:
@@ -301,8 +407,7 @@ class Calibration:
         if result is False:
             cv2.destroyWindow(window)
             return False
-        if result:
-            new["counter"] = result
+        self._set_counters(new, result)
         cv2.destroyWindow(window)
         self.corners = new
         self.clicked = set(new)

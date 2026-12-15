@@ -29,7 +29,7 @@ Material:
     - _Buoyancy: 0.15
     - _EdgePower: 1
     - _Fill: 0.4
-    - _Intensity: 1.3
+    - _Intensity: 2.4
     - _SoftDistance: 0.003
     - _Speed: 1.5
     - _TipFade: 0.2

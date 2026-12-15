@@ -34,7 +34,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from board_follow import BoardFollower  # noqa: E402
-from calibration import Calibration  # noqa: E402
+from calibration import Calibration, is_counter  # noqa: E402
 from camera_source import open_or_exit, source_name  # noqa: E402
 from color_check import Steady, keep_right_colors  # noqa: E402
 from detect import Detector, HandDetector  # noqa: E402
@@ -60,6 +60,7 @@ def open_source(src, width, height):
 
 
 KNIFE_NAMES = ("包丁", "knife")
+STOVE_PAN_GROW = 1.8  # フライパンを探す範囲：コンロの 4 すみを、真ん中からこの倍に広げた所
 STOVE_MARGIN_MM = 35  # 台の 4 すみを決めたとき、コンロの左はしからこの分（mm）より右は、コンロのカメラの受け持ち（veg_watch.py は u > -0.15 ＝ 230 × 0.15 ≒ 35 mm まで見る）
 VIEW_SCALE = 0.6  # 窓に出す大きさ。文字は縮めてから描く（大きいまま日本語を何回も描くと、1 回に 100 ms 以上かかった）
 _fonts = {}
@@ -116,6 +117,12 @@ def table_region(calib, grow=1.2):
     キャリブレーションしていなければ None（映像全体。人の黒い服をまちがえることがある）"""
     if calib.is_default:
         return None
+    if "pan" in calib.clicked:
+        # コンロの 4 すみを決めたとき（k キー）：コンロのまわりだけで探す（12-15。台ぜんぶで探すと、電子レンジの横の板を
+        # フライパンとまちがえた）。フライパンはコンロからはみ出すので、1.8 倍に広げる（12-15 の映像でためした）
+        stove = np.float32(calib.corners["pan"])
+        center = stove.mean(axis=0)
+        return center + (stove - center) * STOVE_PAN_GROW
     points = np.float32([p for pts in calib.corners.values() for p in pts])
     hull = cv2.convexHull(points).reshape(-1, 2)
     center = hull.mean(axis=0)
@@ -261,11 +268,14 @@ def main():
         if calib.has_table:
             # 台の 4 すみを決めたとき（12-08）：まな板の外でも、台の上の野菜なら本物と同じ場所に出す。
             # コンロの上（とその手前）はコンロのカメラ（veg_watch.py）の受け持ちなので送らない（同じ野菜が 2 つ出ないように）
-            stove_left = calib.place("コンロ")[0] - STOVE_MARGIN_MM
-            on_board = [d for d in veg if calib.on_table(d.center) and calib.to_table(d.center)[0] < stove_left]
-            if "counter" in calib.corners:
-                # 台の空いている所を点でかこんだときは、その中とまな板の上だけ（床・人の服などを見ない）
-                on_board = [d for d in on_board if calib.zone_of(d.center) in ("counter", "board")]
+            if any(is_counter(k) for k in calib.corners):
+                # 台の空いている所を点でかこんだときは、その中（何か所でも。12-15）とまな板の上だけ（床・人の服・コンロを見ない）。
+                # コンロはかこまなければ入らないので、table_layout.json のコンロの位置では切らない
+                # （12-15：寸法がまだ仮で、まな板の右半分を「コンロ」として落としていた）
+                on_board = [d for d in veg if calib.on_counter_or_board(d.center)]
+            else:
+                stove_left = calib.place("コンロ")[0] - STOVE_MARGIN_MM
+                on_board = [d for d in veg if calib.on_table(d.center) and calib.to_table(d.center)[0] < stove_left]
         else:
             on_board = [d for d in veg if calib.is_default or calib.zone_of(d.center) == "board"]
         # フライパンの中に見える野菜は、コンロのカメラ（veg_watch.py）の受け持ちなので送らない。
@@ -329,7 +339,7 @@ def main():
             follower.status(),
             f"野菜: {len(veg)}（まな板の上 {len(on_board)}）   フライパン: {'見えている' if pan else '見えない'}   下向きの速さ: {swing.speed:+.1f}",
             *recent,
-            "c: キャリブレーション   a: 台の空いている所   b: まな板切り出し " + ("ON" if crop_board else "OFF") + "   q: 終了",
+            "c: キャリブレーション   a: 台の空いている所   k: コンロ   b: まな板切り出し " + ("ON" if crop_board else "OFF") + "   q: 終了",
         ]
         view_scale = VIEW_SCALE * 1280 / w  # 小さい映像（640×360 など）でも、窓は同じ大きさ（12-08）
         view = cv2.resize(view, None, fx=view_scale, fy=view_scale, interpolation=cv2.INTER_AREA)
@@ -357,6 +367,12 @@ def main():
         if key == ord("a"):
             # 台の空いている所だけを、マウスでなぞってかき直す（12-08）
             calib.run_counter_ui(cap)
+            ok, fresh = cap.read()
+            if ok:
+                follower.recalibrated(fresh)
+        if key == ord("k"):
+            # コンロの 4 すみだけを決め直す（12-15。c だと台・まな板からやり直しになるので）
+            calib.run_stove_ui(cap)
             ok, fresh = cap.read()
             if ok:
                 follower.recalibrated(fresh)

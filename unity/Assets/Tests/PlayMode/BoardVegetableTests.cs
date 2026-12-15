@@ -146,6 +146,13 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator addで半分がフライパンへ飛んで_底にのる()
         {
+            // このテストだけ、ピーマンを 0.6 倍（横 48 mm。本番のピーマンは横 43 mm くらい）にして、reset で出し直す。
+            // 横 80 mm のままだと、半分 2 つを並べると 168 mm になり、フライパンの平らな底（直径 130 mm）に入らない。
+            // 12-07 にフライパンのかべの当たり判定（真ん中から 70 mm より外）を付けてから、半分がかべに乗り上げてかたむき、
+            // もう片方がその上にのって、底にのらなかった（本物でも、大きすぎる物はかべに寄りかかるので、物理の動きは正しい）
+            yield return null;
+            TestFields.Set(view, "modelScale", 0.6f);
+            sender.Reset();
             yield return null;
             sender.Cut(2);
             yield return Wait.RealSeconds(0.5f);

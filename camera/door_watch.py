@@ -68,6 +68,14 @@ SNAPSHOT_PATH = ROOT / "camera" / "captures" / "door_view.jpg"  # 今の画面�
 DISPLAY_SCALE = 0.6  # 窓に出すときの大きさ（元の映像の何倍か）
 CLICK_NAMES = ["蝶番（扉の回る軸）", "閉めた扉の先"]
 OPEN_CLICK_NAMES = ["開けた扉の、蝶番の側のはし", "開けた扉の先"]  # j キー（2026-12-15。o の自動で見つからないとき）
+# f キー：電子レンジの前の空いている所の 4 すみ（料理する人から見た向き。12-15。センターのカメラに写らないので、こちらで見る）
+FRONT_CLICK_NAMES = ["電子レンジの前の所：左手前", "電子レンジの前の所：右手前", "電子レンジの前の所：右奥", "電子レンジの前の所：左奥"]
+FRONT_ZONE = "microwave_front"  # Unity へ送る items の zone。x・y はこの所の中の 0〜1（x：人の左 → 右、y：手前 → 奥）
+FRONT_ITEMS = ("broccoli", "carrot", "lettuce", "pepper")  # この所で送る物（学習モデルのクラスの名前）
+FRONT_MIN_CONF = 0.4
+FRONT_SEND_SECONDS = 0.1  # items を送る間かく（Unity は 1 秒届かないと消す）
+FRONT_COLOR = (255, 255, 0)  # 画面にかく色（水色。センターの「空いている所」と同じ）
+CENTER_CALIB = CONFIG_DIR / "calib_cam4.json"  # センターのカメラの位置合わせ。そこに写る所の物は送らない（センターが送るので。12-15）
 FOLLOW_SECONDS = 1.0  # これだけおきに、カメラのずれを計算し直す
 DARK_VALUE = 75  # テープの印：これより暗い所を「黒」とする（0〜255）
 DARK_MAX_SATURATION = 110  # テープの印：これより色がはっきりした所（赤い服など）は黒としない
@@ -79,6 +87,8 @@ CLOSED_BAND_WIDTH = 25     # 閉めた扉のテープの帯の太さ（閉めた
 TAPE_MIN_LENGTH = 0.35     # テープの長さの下限（扉の長さに対する割合）。手で少しかくれても見つかるように、短めでもよい
 TAPE_HINGE_DISTANCE = 0.45  # テープの根もとが、蝶番からこれだけ（扉の長さに対する割合）より遠ければ、扉のテープではない
 TAPE_HISTORY = 5           # 角度のゆれをおさえるため、最後の何回分の真ん中の値を使うか
+WIDE_OPEN_FRACTION = 0.5   # これより大きく開いていて見失ったら、いっぱいに開いたとみなす（12-15）
+CLOSED_TAPE_COVER = 0.3    # 閉めた扉のテープの線の上が、これより黒くなければ「閉まっていない」
 
 
 # ======================== 閉めたときとのちがい ========================
@@ -373,6 +383,13 @@ class DoorAngle:
         turn = self.tape_turn(frame)
         if turn is None:
             self.score = 0.0
+            if self.lost_while_wide_open(frame):
+                # 大きく開いていく途中で見失った → いっぱいに開いたとみなす（2026-12-15。ユーザーの了解あり）。
+                # いっぱいに開けると、テープがうしろの黒い台と重なり、光の反射もあって、短いかけらしか見えないため。
+                # 手でテープをかくしても、いっぱいに開いたと出る（弱いところ）
+                self.fraction = 1.0
+                self.recent_turns = []
+                return True
             return False
         self.recent_turns = (self.recent_turns + [turn])[-TAPE_HISTORY:]
         turn = float(np.median(self.recent_turns))
@@ -382,6 +399,18 @@ class DoorAngle:
         if abs(turn) < MIN_TURN / 2:
             self.fraction = 0.0  # ほんの少しの向きのちがいは、閉まっている
         return True
+
+    def lost_while_wide_open(self, frame):
+        """テープを見失ったとき：その前に半分より大きく開いていて（WIDE_OPEN_FRACTION）、
+        閉めた扉のテープの所にもテープがない（＝閉まっていない）なら True"""
+        if self.fraction is None or self.fraction < WIDE_OPEN_FRACTION:
+            return False
+        black = dark_mask(frame)
+        band = np.zeros(black.shape, np.uint8)
+        tip = self.hinge + self.closed_dir * self.length
+        cv2.line(band, tuple(int(v) for v in self.hinge), tuple(int(v) for v in tip), 1, 7)
+        on_band = band > 0
+        return float(black[on_band].mean()) < CLOSED_TAPE_COVER if on_band.any() else False
 
     def tape_turn(self, frame):
         """扉のテープを見つけて、閉めた向きから何度回っているか（画像の上で、向きつき）を返す。見つからなければ None"""
@@ -539,6 +568,120 @@ class DoorAngle:
         self._refresh_reference()
 
 
+# ======================== 電子レンジの前の空いている所（12-15） ========================
+class FrontArea:
+    """電子レンジの前の空いている所。センターのカメラに写らないので、電子レンジのカメラで見て、
+    そこにある野菜を items（zone: microwave_front）で送る。4 すみは f キーでクリックして決める（料理する人から見た 左手前・右手前・右奥・左奥）。
+    点は「覚えた映像（閉めた扉）」の上で保存し、カメラが動いたら扉と同じずれ（door.transform）で動かす"""
+
+    def __init__(self, camera_number, center_calib=None):
+        self.path = CONFIG_DIR / f"door_cam{camera_number}_front.json"
+        self.reference_points = None
+        if self.path.exists():
+            self.reference_points = json.loads(self.path.read_text(encoding="utf-8")).get("points")
+        self.items = []  # 今見えている物 [(名前, x, y, 枠)]
+        self.center_items = 0  # センターのカメラに写る所にあったので送らなかった数（画面に出す）
+        self.last_sent = 0.0
+        self.sent_empty = True
+        # センターのカメラに写る所（台の上の mm の形のリスト）。センターの位置合わせが変わったら読み直す
+        self.center_calib = Path(center_calib) if center_calib else None
+        self.center_mtime = None
+        self.center_shapes = []
+        self.front_rect = None  # 電子レンジの前の所 [x, y, 横, 奥行き]（mm。table_layout.json）
+
+    def _load_center(self):
+        """センターのカメラが受け持つ所（空いている所・まな板）を、台の上の mm の形にして持っておく"""
+        if self.center_calib is None or not self.center_calib.exists():
+            self.center_shapes = []
+            return
+        mtime = self.center_calib.stat().st_mtime
+        if mtime == self.center_mtime:
+            return
+        self.center_mtime = mtime
+        try:
+            from calibration import Calibration, is_counter
+
+            calib = Calibration(self.center_calib, (640, 360))
+            mx, my, mw, _ = calib.place("電子レンジ")
+            self.front_rect = (mx, 0.0, mw, my)  # 電子レンジの手前の面から、台のいちばん手前まで
+            if not calib.has_table:
+                self.center_shapes = []
+                return
+            self.center_shapes = [np.float32([calib.to_table(p) for p in pts])
+                                  for zid, pts in calib.corners.items() if is_counter(zid) or (zid == "board" and zid in calib.clicked)]
+            print(f"センターのカメラが受け持つ所を読んだ（{len(self.center_shapes)} か所）。そこにある物は送らない")
+        except Exception as error:  # noqa: BLE001  センターの設定が読めなくても、扉は動かす
+            print("センターのカメラの位置合わせが読めない：", error)
+            self.center_shapes = []
+
+    def seen_by_center(self, u, v):
+        """この所の中の (u, v) が、センターのカメラに写る所か"""
+        if not self.center_shapes or self.front_rect is None:
+            return False
+        x0, y0, w, d = self.front_rect
+        point = (float(x0 + u * w), float(y0 + v * d))
+        return any(cv2.pointPolygonTest(shape.reshape(-1, 1, 2), point, False) >= 0 for shape in self.center_shapes)
+
+    @property
+    def ready(self):
+        return self.reference_points is not None and len(self.reference_points) == 4
+
+    def points(self, door):
+        """今の映像の上の 4 すみ"""
+        return np.float32(transform_points(self.reference_points, door.transform))
+
+    def set_points(self, points, door):
+        self.reference_points = transform_points(points, np.linalg.inv(door.transform))
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"points": self.reference_points}, indent=2), encoding="utf-8")
+        print("電子レンジの前の所を決めた：", [[round(v) for v in p] for p in points])
+
+    def update(self, detections, door):
+        """学習モデルの結果から、この所の中にある野菜を集める（センターのカメラに写る所の物はのぞく）"""
+        self.items = []
+        self.center_items = 0
+        if not self.ready:
+            return
+        self._load_center()
+        corners = self.points(door)
+        to_unit = cv2.getPerspectiveTransform(corners, np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]))
+        for d in detections:
+            if d.cls not in FRONT_ITEMS or d.conf < FRONT_MIN_CONF:
+                continue
+            center = ((d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2)
+            if cv2.pointPolygonTest(corners.reshape(-1, 1, 2), center, False) < 0:
+                continue
+            u, v = cv2.perspectiveTransform(np.float32([[center]]), to_unit)[0][0]
+            if self.seen_by_center(u, v):
+                self.center_items += 1  # センターが送る（同じ物が Unity に 2 つ出ないように）
+                continue
+            self.items.append((d.cls, float(u), float(v), (d.x1, d.y1, d.x2, d.y2)))
+
+    def send(self, server, now):
+        """見えている物の一覧を送る（物があるあいだは 0.1 秒おき。なくなったら、空の一覧を 1 回）"""
+        if not self.ready or not hasattr(server, "send_event"):
+            return
+        if not self.items:
+            if not self.sent_empty:
+                server.send_event({"event": "items", "zone": FRONT_ZONE, "items": []})
+                self.sent_empty = True
+            return
+        if now - self.last_sent < FRONT_SEND_SECONDS:
+            return
+        items = [{"item": name, "x": round(u, 3), "y": round(v, 3)} for name, u, v, _ in self.items]
+        server.send_event({"event": "items", "zone": FRONT_ZONE, "items": items})
+        self.last_sent = now
+        self.sent_empty = False
+
+    def draw(self, view, door):
+        if not self.ready:
+            return
+        cv2.polylines(view, [np.int32(self.points(door))], True, FRONT_COLOR, 2)
+        for name, u, v, (x1, y1, x2, y2) in self.items:
+            cv2.rectangle(view, (int(x1), int(y1)), (int(x2), int(y2)), FRONT_COLOR, 2)
+            cv2.putText(view, f"{name} {u:.2f},{v:.2f}", (int(x1), int(y1) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.7, FRONT_COLOR, 2)
+
+
 # ======================== にんじんを電子レンジに入れたか ========================
 class MicrowaveLoading:
     """にんじんが電子レンジに入ったか・出てきたかを決める。
@@ -595,11 +738,13 @@ class MicrowaveLoading:
         return "にんじん：外"
 
 
-def find_carrot(detector, frame, min_conf=0.4):
-    """学習モデルで「野菜」を探し、いちばん確かなものを返す（なければ None）"""
+def find_carrot(detector, frame, min_conf=0.4, detections=None):
+    """学習モデルで「野菜」を探し、いちばん確かなものを返す（なければ None）。detections があれば、それを使う（もう一度調べない）"""
     if detector is None:
         return None
-    vegetables = [d for d in detector(frame) if d.cls in ("野菜", "carrot") and d.conf >= min_conf]
+    if detections is None:
+        detections = detector(frame)
+    vegetables = [d for d in detections if d.cls in ("野菜", "carrot") and d.conf >= min_conf]
     return max(vegetables, key=lambda d: d.conf, default=None)
 
 
@@ -612,6 +757,7 @@ class CarrotWorker:
         self.detector = detector
         self.frame = None
         self.latest = (None, 0.0, 0)  # (にんじん, 調べた映像の時刻, 何回目の結果か)
+        self.detections = []  # 見つけた物 全部（電子レンジの前の所で使う。12-15）
         self.lock = threading.Lock()
         self.ready = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -632,10 +778,16 @@ class CarrotWorker:
             with self.lock:
                 frame, taken = self.frame
                 self.ready.clear()
-            carrot = find_carrot(self.detector, frame)
+            detections = self.detector(frame)
+            carrot = find_carrot(self.detector, frame, detections=detections)
             count += 1
             with self.lock:
                 self.latest = (carrot, taken, count)
+                self.detections = detections
+
+    def all_detections(self):
+        with self.lock:
+            return list(self.detections)
 
 
 # ======================== Unity へ送る（サーバーの代わり） ========================
@@ -728,6 +880,10 @@ class ScreenServer:
         self.door_angle = degrees
         asyncio.run_coroutine_threadsafe(self._broadcast(self._door_body(degrees)), self.loop)
 
+    def send_event(self, body):
+        """ほかのイベント（電子レンジの前の所の items など）を、全部の画面に配る"""
+        asyncio.run_coroutine_threadsafe(self._broadcast(body), self.loop)
+
     def status(self):
         return f"Unity: {len(self.screens)} 台つながっている"
 
@@ -744,6 +900,9 @@ class CameraServerSender:
         self.door_angle = degrees
         self.sender.send(ScreenServer._door_body(degrees))
 
+    def send_event(self, body):
+        self.sender.send(body)
+
     def status(self):
         return "サーバー: つながっている" if self.sender.connected else "サーバー: つながっていない"
 
@@ -754,14 +913,18 @@ def open_camera(source, width, height):
     return open_or_exit(source, width, height)
 
 
-def draw(frame, door, server, carrot, loading, clicks, clicking):
+def draw(frame, door, server, carrot, loading, clicks, clicking, front=None):
     """カメラの映像に、蝶番・扉の向き・今の角度・にんじんを重ねる"""
     view = frame.copy()
     door.draw(view)
     if carrot is not None:
         cv2.rectangle(view, (int(carrot.x1), int(carrot.y1)), (int(carrot.x2), int(carrot.y2)), (0, 140, 255), 3)
-    for point in clicks:
+    if front is not None:
+        front.draw(view, door)
+    for i, point in enumerate(clicks):
         cv2.circle(view, tuple(point), 8, (255, 0, 255), -1)
+        if i and clicking is FRONT_CLICK_NAMES:
+            cv2.line(view, tuple(clicks[i - 1]), tuple(point), FRONT_COLOR, 2)
     # 日本語の文字は、縮めた画面に描く（大きい画面に描くと遅く、扉の動きが Unity でカクカクする）
     view = cv2.resize(view, None, fx=DISPLAY_SCALE, fy=DISPLAY_SCALE, interpolation=cv2.INTER_AREA)
     angle = "わからない" if door.degrees is None else f"{door.degrees:.0f} 度"
@@ -772,8 +935,10 @@ def draw(frame, door, server, carrot, loading, clicks, clicking):
         loading.status(),
         follow,
         server.status(),
+        front_status(front),
         next_step(door, clicks, clicking),
-        "c: 閉めたを覚える  h: 蝶番と扉の先をクリック  j: 開けた扉の両はしをクリック  o: 開けたを自動で  t: 送る確認  q: 終わる",
+        "c: 閉めたを覚える  h: 蝶番と扉の先をクリック  j: 開けた扉の両はしをクリック  o: 開けたを自動で  "
+        "f: 電子レンジの前の所  t: 送る確認  q: 終わる",
     ]
     return draw_text_lines(view, lines, size=16, gap=4)
 
@@ -790,6 +955,14 @@ def draw_text_lines(img, lines, size, gap, x=10, y=8):
         canvas.text((position[0] + 1, position[1] + 1), line, font=font, fill=(0, 0, 0))
         canvas.text(position, line, font=font, fill=(255, 255, 255))
     return cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+
+
+def front_status(front):
+    if front is None or not front.ready:
+        return "電子レンジの前の所：まだ（f で 4 すみをクリック）"
+    names = "、".join(name for name, *_ in front.items) or "なし"
+    center = f"（センターに写る所に {front.center_items} 個。そちらが送る）" if front.center_items else ""
+    return f"電子レンジの前の所：{names}{center}"
 
 
 def next_step(door, clicks, clicking):
@@ -845,6 +1018,7 @@ class SendLimiter:
 
 # ======================== 本体 ========================
 def main():
+    global DARK_VALUE  # --dark で変える
     ap = argparse.ArgumentParser(description="電子レンジの扉の角度をカメラで見て、Unity に送る（試し用）")
     ap.add_argument("--camera", default="2", help="カメラの番号か、映像の URL")
     ap.add_argument("--port", type=int, default=9000)
@@ -854,9 +1028,15 @@ def main():
     ap.add_argument("--open-degrees", type=float, default=90, help="いっぱいに開けたときの、本物の扉の角度（度）")
     ap.add_argument("--model", default=str(ROOT / "models" / "best.onnx"), help="にんじん（野菜）を見つける学習モデル")
     ap.add_argument("--no-carrot", action="store_true", help="にんじんを見ない（扉だけ）")
+    ap.add_argument("--center-calib", default=str(CENTER_CALIB),
+                    help="センターのカメラの位置合わせ。そこに写る所の物は、電子レンジの前の所でも送らない（センターが送る）")
     ap.add_argument("--tape", action="store_true", help="扉の上に黒いテープの印がある（黒い所で扉を探す。手や人の動きにまどわされにくい）")
+    ap.add_argument("--dark", type=int, default=DARK_VALUE,
+                    help=f"テープの印：これより暗い所を「黒」とする（0〜255。既定 {DARK_VALUE}）。"
+                         "テープが光を反射して灰色に写り、c で「テープが見つかりません」と出るときは上げる（2026-12-15 は 110）")
     args = ap.parse_args()
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
+    DARK_VALUE = args.dark
 
     cap = open_camera(args.camera, args.width, args.height)
     door = DoorAngle(source_name(args.camera), args.open_degrees, tape=args.tape)
@@ -872,6 +1052,7 @@ def main():
         print("学習モデル:", detector.device)
         carrots = CarrotWorker(detector)
 
+    front = FrontArea(source_name(args.camera), args.center_calib)
     window = f"door camera {args.camera}"
     cv2.namedWindow(window)
     clicks = []  # h・j を押したあとにクリックした点
@@ -884,6 +1065,8 @@ def main():
             if len(clicks) == len(names):
                 if names is OPEN_CLICK_NAMES:
                     door.set_open_points(clicks[0], clicks[1])
+                elif names is FRONT_CLICK_NAMES:
+                    front.set_points(clicks, door)
                 else:
                     door.set_points(clicks[0], clicks[1])
                 clicks.clear()
@@ -924,8 +1107,10 @@ def main():
             carrot, taken, result_number = carrots.result()
             if result_number != last_result_number:  # 新しい結果が出たときだけ
                 loading.update(carrot, door, taken)
+                front.update(carrots.all_detections(), door)
                 last_result_number = result_number
-        view = draw(frame, door, server, carrot, loading, clicks, clicking["on"])
+            front.send(server, now=time.time())
+        view = draw(frame, door, server, carrot, loading, clicks, clicking["on"], front)
         cv2.imshow(window, view)
         if time.time() - last_snapshot > 1.0:  # 今の画面を 1 秒ごとに保存（窓が見えないときに、あとから確かめる用）
             SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -945,6 +1130,9 @@ def main():
             clicking["on"] = OPEN_CLICK_NAMES
         if key == ord("o"):
             door.remember_open(frame)
+        if key == ord("f"):
+            clicks.clear()
+            clicking["on"] = FRONT_CLICK_NAMES
         if key == ord("t"):
             server.send_door(0.0 if server.door_angle > 5 else args.open_degrees)
 

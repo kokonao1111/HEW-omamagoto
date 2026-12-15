@@ -78,7 +78,10 @@ CLASS_COLORS = {
     "knife": {"core": [(90, 100, 200, 255, 100, 255), (88, 98, 110, 255, 85, 140), (83, 92, 65, 255, 55, 120)], "extra": [(12, 35, 150, 255, 110, 255)]},  # 3 つ目はかげの刃。黄色い柄もくっつける
     # 12-08：外付けのカメラ（EMEET・cam5）で、手で持って撮ったブロッコリーの色を数えた（色相 50〜74・彩度 76〜207・明るさ 113〜192）。
     # 手のはだ（色相 0〜20・171〜177）・白い机（彩度が低い）は入らない。レタス（色相 76〜79）と近いので、色相は 75 まで
-    "broccoli": {"core": [(46, 75, 70, 255, 90, 255)], "extra": []},
+    # 12-15：4 台のカメラ（0・3・4・5）で撮ったら、ブロッコリーは色相 64〜90・彩度 80〜215・明るさ 50〜150 で、ピーマンとほぼ同じ色に写った
+    # （1 つ目の範囲では 7 割を「その色がない」で捨てていた）。名札はフォルダーで決まるので、ここを広げても、ピーマンとまちがえない。
+    # ほかの物の写真の「まざった」の確かめには 1 つ目の範囲しか使わないので、2 つ目に足す
+    "broccoli": {"core": [(46, 75, 70, 255, 90, 255), (64, 90, 80, 255, 45, 160)], "extra": []},
 }
 # 12-08：かけらごとに枠を付けるクラス。2 つに割った野菜が離れて写っていたら、かけら 1 つ 1 つに枠を付ける
 # （前は 1 枚に 1 つの前提で、いちばん大きい塊にしか枠を付けなかった）。包丁は 1 本なので入れない
@@ -198,9 +201,16 @@ def finish_color_box(hsv, rule, cls_name, box):
 
 
 def camera_key(path: Path):
-    """tools/capture.py で撮った写真のファイル名（cam<番号>_…）から、カメラの番号を取る。なければ None"""
-    head = path.stem.split("_", 1)[0]
-    return head if head.startswith("cam") and head[3:].isdigit() else None
+    """tools/capture.py・capture_all.py で撮った写真のファイル名（cam<番号>_<日付>_…）から、「カメラの番号＋撮った日」を取る。
+    2026-12-15：同じ番号でも日によってちがうカメラだった（12-08 の cam5 はセンター、12-15 の cam5 は真横）ので、日付も見る。
+    日付がなければカメラの番号だけ。cam で始まらなければ None"""
+    parts = path.stem.split("_")
+    head = parts[0]
+    if not (head.startswith("cam") and head[3:].isdigit()):
+        return None
+    if len(parts) > 1 and len(parts[1]) == 8 and parts[1].isdigit():
+        return f"{head}_{parts[1]}"
+    return head
 
 
 def background_references(bg_dir: Path, max_side: int):
@@ -211,7 +221,10 @@ def background_references(bg_dir: Path, max_side: int):
         groups.setdefault(camera_key(p), []).append(p)
     refs = {}
     for key, group in groups.items():
-        imgs = [load_image(p, max_side) for p in group[:30]]
+        # 撮った順に、まんべんなく 40 枚（はじめの 30 枚だけだと、何も無い台だけになり、あとで撮ったフライパンありの背景を使わない。12-15）
+        if len(group) > 40:
+            group = [group[i] for i in np.linspace(0, len(group) - 1, 40).astype(int)]
+        imgs = [load_image(p, max_side) for p in group]
         h, w = imgs[0].shape[:2]
         imgs = [im for im in imgs if im.shape[:2] == (h, w)]
         refs[key] = np.median(np.stack(imgs), axis=0).astype(np.uint8)

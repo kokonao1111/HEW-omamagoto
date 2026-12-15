@@ -52,6 +52,27 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator 電子レンジの前の所のitemsは_そこに出て_コンロの物と両方出る_空の一覧でそこだけ消える()
+        {
+            sender.Items("stove", new SeenItem { Item = "pepper", X = 0.1f, Y = 0.1f });
+            sender.Items("microwave_front", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.5f });
+            yield return null;
+
+            Assert.AreEqual(2, view.VisibleCount, "コンロと電子レンジの前の両方が出ていない");
+            Vector3 expected = KitchenLayout.MicrowaveFrontToWorld(0.5f, 0.5f);
+            Assert.Less(Vector3.Distance(view.Visible("carrot")[0].position, expected), 0.002f, "にんじんが電子レンジの前にない");
+            Assert.Less(expected.x * 1000, KitchenLayout.MicrowaveX + KitchenLayout.MicrowaveWidth, "電子レンジの左右の中にない");
+            Assert.Less(expected.z * 1000, KitchenLayout.MicrowaveY, "電子レンジの手前にない");
+
+            // 電子レンジの前に何もなくなった（空の一覧）→ にんじんだけ消え、コンロのピーマンは残る
+            sender.Items("microwave_front");
+            sender.Items("stove", new SeenItem { Item = "pepper", X = 0.1f, Y = 0.1f });
+            yield return null;
+            Assert.AreEqual(0, view.Visible("carrot").Count, "にんじんが消えていない");
+            Assert.AreEqual(1, view.Visible("pepper").Count, "コンロのピーマンまで消えた");
+        }
+
+        [UnityTest]
         public IEnumerator モデルがあれば_それを出し_底がのる面にくる_寝かせる物は横に長い_大きさの倍率がかかる()
         {
             // 立った向きの細長い箱（横 4・高さ 20・奥行き 5 cm）を、にんじんのモデルの代わりにする
@@ -63,14 +84,14 @@ namespace Omamagoto.Tests
             TestFields.Set(view, "modelScale", 0.5f);
             view.gameObject.SetActive(true);
 
-            sender.Items("stove", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.02f }); // フライパンにかからない所（台の上）
+            sender.Items("stove", new SeenItem { Item = "carrot", X = 0.05f, Y = 0.02f }); // フライパンにかからない所（コンロの左手前の台の上。12-15 にコンロが手前に来たので、まん中の前はフライパンに近すぎる）
             yield return null;
 
             Transform carrot = view.Visible("carrot")[0];
             var renderers = carrot.GetComponentsInChildren<Renderer>(true);
             Assert.AreEqual(1, renderers.Length, "仮の形ではなく、モデルが出ていない");
             Bounds bounds = renderers[0].bounds;
-            Vector3 surface = KitchenLayout.StoveAreaToWorld(0.5f, 0.02f);
+            Vector3 surface = KitchenLayout.StoveAreaToWorld(0.05f, 0.02f);
             Assert.AreEqual(surface.y, bounds.min.y, 0.001f, "底がのる面にない");
             Assert.AreEqual(0.1f, bounds.size.x, 0.001f, "横に寝ていない（または大きさ 0.5 倍になっていない）");
             Assert.Less(Vector2.Distance(new Vector2(bounds.center.x, bounds.center.z), new Vector2(surface.x, surface.z)), 0.001f, "真ん中が届いた位置にない");

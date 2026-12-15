@@ -9,7 +9,9 @@ namespace Omamagoto.Kitchen
     /// カメラに見えている物（ピーマン・ブロッコリーなど）を、コンロの上に出す（試し。2026-11-24）。
     ///
     /// - items（zone: "stove"）：届いた一覧のとおりに、物を出して位置に合わせて動かす。一覧にない物はかくす
-    /// - しばらく items が届かなければ、全部かくす（カメラが止まったとき）
+    /// - items（zone: "microwave_front"。2026-12-15）：電子レンジの前の空いている所に見えた物（電子レンジのカメラが送る）。
+    ///   センターのカメラに写らない所なので、電子レンジのカメラが見る。コンロの一覧とは別に覚えておき、両方を合わせて出す
+    /// - しばらく items が届かなければ、その所の物をかくす（カメラが止まったとき）
     /// - reset：全部かくす
     ///
     /// 形は、models に本番の 3D モデル（GLB）があればそれを使う（2026-11-30。Art/Models/Food の丸ごと版）。
@@ -22,6 +24,7 @@ namespace Omamagoto.Kitchen
     public class StoveItemsView : MonoBehaviour
     {
         const string Zone = "stove";
+        const string MicrowaveFrontZone = "microwave_front";
 
         /// <summary>物の名前（items の item）と、出す 3D モデル</summary>
         [Serializable]
@@ -59,7 +62,9 @@ namespace Omamagoto.Kitchen
         readonly Dictionary<Transform, float> footprints = new Dictionary<Transform, float>(); // 上から見た半径（m。大きさ 1 のとき）
         readonly Dictionary<Transform, float> fallSpeeds = new Dictionary<Transform, float>(); // 落ちている速さ（m/秒）
         const float Gravity = 9.8f;
-        float lastItemsTime = -999;
+        // 所（zone）ごとの、届いた物（種類と位置）と、届いた時刻（12-15。コンロと電子レンジの前を別のカメラが送る）
+        readonly Dictionary<string, List<KeyValuePair<string, Vector3>>> zoneItems = new Dictionary<string, List<KeyValuePair<string, Vector3>>>();
+        readonly Dictionary<string, float> zoneTimes = new Dictionary<string, float>();
 
         // フライパンといっしょに動く（2026-12-07）
         PanView pan;
@@ -135,22 +140,64 @@ namespace Omamagoto.Kitchen
 
         void HandleItems(ScreenEvent e)
         {
-            if (e.Zone != Zone) return;
-            lastItemsTime = Time.time;
+            if (e.Zone != Zone && e.Zone != MicrowaveFrontZone) return;
 
-            // 種類ごとに、届いた位置を集める
-            var positions = new Dictionary<string, List<Vector3>>();
+            var items = new List<KeyValuePair<string, Vector3>>();
             foreach (var item in e.Items ?? new SeenItem[0])
             {
                 if (string.IsNullOrEmpty(item.Item)) continue;
-                if (!positions.ContainsKey(item.Item)) positions[item.Item] = new List<Vector3>();
-                // コンロの範囲の外（台の上のほかの所）も受けつける（12-07。前はコンロの範囲に押しこめていた）
-                Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
-                positions[item.Item].Add(KitchenLayout.StoveAreaToWorld(uv.x, uv.y));
+                Vector3 world;
+                if (e.Zone == MicrowaveFrontZone)
+                {
+                    world = KitchenLayout.MicrowaveFrontToWorld(item.X, item.Y);
+                }
+                else
+                {
+                    // コンロの範囲の外（台の上のほかの所）も受けつける（12-07。前はコンロの範囲に押しこめていた）
+                    Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
+                    world = KitchenLayout.StoveAreaToWorld(uv.x, uv.y);
+                }
+                items.Add(new KeyValuePair<string, Vector3>(item.Item, world));
             }
+            zoneItems[e.Zone] = items;
+            zoneTimes[e.Zone] = Time.time;
+            PlaceAll();
+        }
 
+        /// <summary>全部の所（zone）の物を合わせて、種類ごとに出す</summary>
+        void PlaceAll()
+        {
+            var positions = new Dictionary<string, List<Vector3>>();
+            foreach (var list in zoneItems.Values)
+            {
+                foreach (var pair in list)
+                {
+                    if (!positions.ContainsKey(pair.Key)) positions[pair.Key] = new List<Vector3>();
+                    positions[pair.Key].Add(pair.Value);
+                }
+            }
             foreach (var kind in shown.Keys) if (!positions.ContainsKey(kind)) positions[kind] = new List<Vector3>();
             foreach (var pair in positions) Place(pair.Key, pair.Value);
+        }
+
+        /// <summary>しばらく届いていない所の物を消す。どこも届いていなければ true</summary>
+        bool DropStaleZones()
+        {
+            List<string> stale = null;
+            foreach (var pair in zoneTimes)
+            {
+                if (Time.time - pair.Value > hideAfterSeconds) (stale ??= new List<string>()).Add(pair.Key);
+            }
+            if (stale != null)
+            {
+                foreach (var zone in stale)
+                {
+                    zoneTimes.Remove(zone);
+                    zoneItems.Remove(zone);
+                }
+                if (zoneTimes.Count > 0) PlaceAll();
+            }
+            return zoneTimes.Count == 0;
         }
 
         /// <summary>ある種類の物を、届いた位置の数だけ出す。前に出ていた物は、いちばん近い位置へ動かす（入れかわって飛ばないように）</summary>
@@ -193,6 +240,8 @@ namespace Omamagoto.Kitchen
 
         void HandleReset(ScreenEvent e)
         {
+            zoneItems.Clear();
+            zoneTimes.Clear();
             HideAll();
             foreach (var list in shown.Values)
                 foreach (var shape in list)
@@ -216,7 +265,7 @@ namespace Omamagoto.Kitchen
 
         void Update()
         {
-            if (Time.time - lastItemsTime > hideAfterSeconds)
+            if (DropStaleZones())
             {
                 HideAll();
                 return;
