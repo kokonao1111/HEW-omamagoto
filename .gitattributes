@@ -1,0 +1,3 @@
+# ダブルクリックで動かすファイル：Windows 用は CRLF、Mac 用は LF のまま
+*.bat text eol=crlf
+*.command text eol=lf
