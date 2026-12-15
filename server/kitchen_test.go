@@ -209,3 +209,9 @@ func TestCameraItemsGoToUnity(t *testing.T) {
 	eq(t, k.HandleCamera(1, cam(1000, 1, Items{Zone: "stove", Items: seen})),
 		accepted(ItemsOut{Zone: "stove", Items: seen}))
 }
+
+func TestCameraDoorGoesToUnity(t *testing.T) {
+	k := kitchen(t)
+	eq(t, k.HandleCamera(1, cam(1000, 1, Door{Open: true, Angle: f64(30)})),
+		accepted(DoorOut{Open: true, Angle: f64(30)}))
+}

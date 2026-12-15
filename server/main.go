@@ -252,6 +252,14 @@ func describe(ev ServerEvent) (string, bool) {
 		return "", false
 	case CutOut:
 		return fmt.Sprintf("%s を切った（%d 個）", e.Item, e.Count), true
+	case DoorOut:
+		if !e.Open {
+			return "電子レンジの扉 閉めた", true
+		}
+		if e.Angle != nil {
+			return fmt.Sprintf("電子レンジの扉 開いた（%.0f 度）", *e.Angle), true
+		}
+		return "電子レンジの扉 開いた", true
 	case AddOut:
 		zone := e.Zone
 		switch zone {

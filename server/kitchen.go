@@ -154,6 +154,9 @@ func (k *Kitchen) HandleCamera(source uint64, msg CameraMessage) Handled {
 	case Items:
 		// コンロのカメラが見ている野菜の一覧。そのまま Unity へ（2026-12-08。前は知らない種類として捨てていた）
 		return accepted(ItemsOut{Zone: e.Zone, Items: e.Items})
+	case Door:
+		// 電子レンジのカメラが見た扉の開き具合。そのまま Unity へ（2026-12-15）
+		return accepted(DoorOut{Open: e.Open, Angle: e.Angle})
 	}
 	// 手の有無（Hand）は、あとで無操作のリセットに使う。Unity には出さない
 	return accepted()

@@ -222,3 +222,27 @@ func TestStampedItems(t *testing.T) {
 	}
 	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 10, "event": "items", "zone": "stove", "items": [] }`)
 }
+
+func TestParsesCameraDoor(t *testing.T) {
+	// camera/door_watch.py --server が出す形
+	m := parseCamera(t, `{ "device": "door", "ts": 1, "seq": 3, "event": "door", "open": true, "angle": 45.0 }`)
+	eq(t, m.Event, Door{Open: true, Angle: f64(45)})
+	m = parseCamera(t, `{ "device": "door", "ts": 1, "seq": 4, "event": "door", "open": false }`)
+	eq(t, m.Event, Door{Open: false})
+	if _, err := ParseCameraMessage(`{ "ts": 1, "seq": 5, "event": "door", "angle": 10 }`); err == nil {
+		t.Fatal("open が無いのにエラーにならなかった")
+	}
+}
+
+func TestStampedDoor(t *testing.T) {
+	b, err := Stamp(DoorOut{Open: true, Angle: f64(45)}, 1, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 9, "event": "door", "open": true, "angle": 45 }`)
+	b, err = Stamp(DoorOut{Open: false}, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 10, "event": "door", "open": false }`)
+}

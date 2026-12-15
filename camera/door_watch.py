@@ -15,6 +15,8 @@
   本番では、サーバー（server/）が画面にイベントを配る。この道具は試し用に、
   サーバーの代わりに ws://localhost:9000/screen を開いて、Unity に直接送る。
   なので、本物のサーバー（server/）を動かしているときは使えない（同じ 9000 番を使うため）。
+  本物のサーバーを動かしているときは --server ws://localhost:9000/camera を付ける（2026-12-15）。
+  そのときは 9000 番を開かず、カメラとしてサーバーへ送る（サーバーが Unity へそのまま流す）。
 
 使い方（Windows）:
   .venv\\Scripts\\python camera\\door_watch.py --camera 2
@@ -48,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import util  # noqa: E402
 from alignment import CameraAlignment, transform_points  # noqa: E402
 from camera_source import open_or_exit, source_name  # noqa: E402
+from sender import Sender  # noqa: E402
 from util import draw_lines  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,11 +67,15 @@ MAX_MISS_IMAGES = 10
 SNAPSHOT_PATH = ROOT / "camera" / "captures" / "door_view.jpg"  # 今の画面（1 秒ごとに上書き）
 DISPLAY_SCALE = 0.6  # 窓に出すときの大きさ（元の映像の何倍か）
 CLICK_NAMES = ["蝶番（扉の回る軸）", "閉めた扉の先"]
+OPEN_CLICK_NAMES = ["開けた扉の、蝶番の側のはし", "開けた扉の先"]  # j キー（2026-12-15。o の自動で見つからないとき）
 FOLLOW_SECONDS = 1.0  # これだけおきに、カメラのずれを計算し直す
 DARK_VALUE = 75  # テープの印：これより暗い所を「黒」とする（0〜255）
 DARK_MAX_SATURATION = 110  # テープの印：これより色がはっきりした所（赤い服など）は黒としない
 # テープの線そのものから角度を測るときの決まり（2026-12-01。床や黒い金具を扉とまちがえて 56 度と出たので）
-TAPE_MAX_WIDTH = 25        # テープの太さの上限（半分の大きさの画素）。これより太い黒い所（床・金具・影）は、テープではない
+TAPE_MAX_WIDTH = 40        # テープの太さの上限（半分の大きさの画素）。これより太い黒い所（床・金具・影）は、テープではない
+                           # （12-15：25 → 40。大きく開けると扉がカメラに近づいてテープが太く写り、25 をほんの少しこえて見失っていた）
+TAPE_MIN_RATIO = 3.5       # テープの「長さ ÷ 太さ」の下限（細長い物だけ。12-15：5 → 3.5。太く写る分）
+CLOSED_BAND_WIDTH = 25     # 閉めた扉のテープの帯の太さ（閉めたときにもう黒かった所でも、ここはテープ探しに使う）
 TAPE_MIN_LENGTH = 0.35     # テープの長さの下限（扉の長さに対する割合）。手で少しかくれても見つかるように、短めでもよい
 TAPE_HINGE_DISTANCE = 0.45  # テープの根もとが、蝶番からこれだけ（扉の長さに対する割合）より遠ければ、扉のテープではない
 TAPE_HISTORY = 5           # 角度のゆれをおさえるため、最後の何回分の真ん中の値を使うか
@@ -297,6 +304,25 @@ class DoorAngle:
         self._refresh_reference()
         self.save()
 
+    def set_open_points(self, hinge_end, open_tip):
+        """扉をいっぱいに開けた映像の上でクリックした 2 点（蝶番の側のはし・扉の先）から、開けた扉の向きを決める（j キー。2026-12-15）。
+        o の自動では、扉が後ろの黒い物と重なると見つからなかったので、自分でクリックして決められるようにした"""
+        if self.reference_points is None:
+            print("先に h で、蝶番と閉めた扉の先を決めてください")
+            return False
+        direction = np.array(open_tip, float) - np.array(hinge_end, float)
+        if np.linalg.norm(direction) < 10:
+            print("2 点が近すぎます。開けた扉の両はしをクリックしてください")
+            return False
+        hinge = np.array(self.points[0])
+        tip = hinge + direction / np.linalg.norm(direction) * self.length / SCALE
+        points = [self.points[0], self.points[1], tip.tolist()]
+        self.reference_points = transform_points(points, np.linalg.inv(self.transform))
+        self._refresh_reference()
+        print(f"開けた扉をクリックで決めた：いっぱいに開けると画像の上で {self.full_turn:.0f} 度")
+        self.save()
+        return True
+
     def remember_open(self, frame):
         """扉をいっぱいに開けた映像から、開けた扉の向きを決める（蝶番から、どちら回りにも探す）"""
         if self.reference_frame is None or self.reference_points is None:
@@ -360,10 +386,19 @@ class DoorAngle:
     def tape_turn(self, frame):
         """扉のテープを見つけて、閉めた向きから何度回っているか（画像の上で、向きつき）を返す。見つからなければ None"""
         black = dark_mask(frame)
+        hinge, length = self.hinge, self.length
+        was_black = getattr(self, "was_black", None)
+        if was_black is not None and was_black.shape == black.shape:
+            # 閉めたときにもう黒かった所（後ろの黒い機械・暗い床など）は、テープ探しに使わない（2026-12-15）。
+            # 大きく開けると、テープがそれとくっついて 1 つの太い黒いかたまりになり、「太すぎる」で見失っていた。
+            # ただし、閉めた扉のテープの所は残す（閉めたとき・少しだけ開けたときに、テープが見つかるように）
+            closed_band = np.zeros(black.shape, np.uint8)
+            tip = hinge + self.closed_dir * length
+            cv2.line(closed_band, tuple(int(v) for v in hinge), tuple(int(v) for v in tip), 1, CLOSED_BAND_WIDTH)
+            black = black & ~(was_black & (closed_band == 0))
         fan = self.fan_mask(black.shape)
         mask = (black & fan).astype(np.uint8)
         count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
-        hinge, length = self.hinge, self.length
         sign = 1 if self.full_turn >= 0 else -1
         low, high = -15.0, abs(self.full_turn) * MAX_FRACTION + 10
         best = None
@@ -376,7 +411,7 @@ class DoorAngle:
             eigenvalues, eigenvectors = np.linalg.eigh(np.cov((points - center).T))
             long_side = 4 * math.sqrt(max(eigenvalues[1], 1e-6))
             width = 4 * math.sqrt(max(eigenvalues[0], 1e-6))
-            if width > TAPE_MAX_WIDTH or long_side < TAPE_MIN_LENGTH * length or long_side / max(width, 1.0) < 5:
+            if width > TAPE_MAX_WIDTH or long_side < TAPE_MIN_LENGTH * length or long_side / max(width, 1.0) < TAPE_MIN_RATIO:
                 continue  # 太い（床・金具・影）か、短い（ごみ）
             axis = eigenvectors[:, 1]
             along = (points - center) @ axis
@@ -693,6 +728,25 @@ class ScreenServer:
         self.door_angle = degrees
         asyncio.run_coroutine_threadsafe(self._broadcast(self._door_body(degrees)), self.loop)
 
+    def status(self):
+        return f"Unity: {len(self.screens)} 台つながっている"
+
+
+class CameraServerSender:
+    """本物のサーバー（server/）へ、カメラとして扉の開き具合を送る（--server。2026-12-15）。
+    サーバーが Unity へそのまま流す。ScreenServer と同じ使い方（send_door・status）"""
+
+    def __init__(self, url):
+        self.sender = Sender(url, device="door-cam")
+        self.door_angle = 0.0
+
+    def send_door(self, degrees):
+        self.door_angle = degrees
+        self.sender.send(ScreenServer._door_body(degrees))
+
+    def status(self):
+        return "サーバー: つながっている" if self.sender.connected else "サーバー: つながっていない"
+
 
 # ======================== 画面 ========================
 def open_camera(source, width, height):
@@ -717,9 +771,9 @@ def draw(frame, door, server, carrot, loading, clicks, clicking):
         f"扉の角度: {angle}（見つかり具合 {door.score:.0%}）",
         loading.status(),
         follow,
-        f"Unity: {len(server.screens)} 台つながっている",
+        server.status(),
         next_step(door, clicks, clicking),
-        "c: 閉めたを覚える  h: 蝶番と扉の先をクリック  o: 開けたを覚える  t: 送る確認  q: 終わる",
+        "c: 閉めたを覚える  h: 蝶番と扉の先をクリック  j: 開けた扉の両はしをクリック  o: 開けたを自動で  t: 送る確認  q: 終わる",
     ]
     return draw_text_lines(view, lines, size=16, gap=4)
 
@@ -739,15 +793,15 @@ def draw_text_lines(img, lines, size, gap, x=10, y=8):
 
 
 def next_step(door, clicks, clicking):
-    """次にやることを 1 行で出す"""
+    """次にやることを 1 行で出す。clicking は、クリック中なら名前のリスト（CLICK_NAMES・OPEN_CLICK_NAMES）"""
     if clicking:
-        return f"→ クリック：{CLICK_NAMES[len(clicks)]}"
+        return f"→ クリック：{clicking[len(clicks)]}"
     if door.reference_frame is None:
         return "→ 扉を閉めて、手を外に出して c"
     if door.reference_points is None:
         return "→ h を押して、蝶番 → 閉めた扉の先 をクリック"
     if not door.has_open:
-        return "→ 扉をいっぱいに開けて、手を外に出して o"
+        return "→ 扉をいっぱいに開けて j（両はしをクリック）か、手を外に出して o（自動）"
     if door.tape:
         return "準備できた（赤い丸 = 蝶番、黄色の線 = 扉）。カメラを動かしたら、扉を閉めて c"
     return "準備できた：扉を開け閉めしてみて（赤い丸 = 蝶番、黄色の線 = 扉）"
@@ -794,6 +848,7 @@ def main():
     ap = argparse.ArgumentParser(description="電子レンジの扉の角度をカメラで見て、Unity に送る（試し用）")
     ap.add_argument("--camera", default="2", help="カメラの番号か、映像の URL")
     ap.add_argument("--port", type=int, default=9000)
+    ap.add_argument("--server", default=None, help="本物のサーバーへ送る（ws://localhost:9000/camera）。付けると 9000 番を開かない")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--open-degrees", type=float, default=90, help="いっぱいに開けたときの、本物の扉の角度（度）")
@@ -805,7 +860,7 @@ def main():
 
     cap = open_camera(args.camera, args.width, args.height)
     door = DoorAngle(source_name(args.camera), args.open_degrees, tape=args.tape)
-    server = ScreenServer(args.port)
+    server = CameraServerSender(args.server) if args.server else ScreenServer(args.port)
     limiter = SendLimiter()
     misses = MissRecorder()
     loading = MicrowaveLoading()
@@ -819,16 +874,20 @@ def main():
 
     window = f"door camera {args.camera}"
     cv2.namedWindow(window)
-    clicks = []  # h を押したあとにクリックした点
-    clicking = {"on": False}
+    clicks = []  # h・j を押したあとにクリックした点
+    clicking = {"on": None}  # クリック中なら、名前のリスト（CLICK_NAMES：h、OPEN_CLICK_NAMES：j）
 
     def on_mouse(event, x, y, flags, _):
-        if event == cv2.EVENT_LBUTTONDOWN and clicking["on"]:
+        names = clicking["on"]
+        if event == cv2.EVENT_LBUTTONDOWN and names:
             clicks.append([int(x / DISPLAY_SCALE), int(y / DISPLAY_SCALE)])  # 窓は縮めて出しているので、元の大きさに直す
-            if len(clicks) == len(CLICK_NAMES):
-                door.set_points(clicks[0], clicks[1])
+            if len(clicks) == len(names):
+                if names is OPEN_CLICK_NAMES:
+                    door.set_open_points(clicks[0], clicks[1])
+                else:
+                    door.set_points(clicks[0], clicks[1])
                 clicks.clear()
-                clicking["on"] = False
+                clicking["on"] = None
 
     cv2.setMouseCallback(window, on_mouse)
     smoothed = None
@@ -880,7 +939,10 @@ def main():
             door.remember_closed(frame)
         if key == ord("h"):
             clicks.clear()
-            clicking["on"] = True
+            clicking["on"] = CLICK_NAMES
+        if key == ord("j"):
+            clicks.clear()
+            clicking["on"] = OPEN_CLICK_NAMES
         if key == ord("o"):
             door.remember_open(frame)
         if key == ord("t"):

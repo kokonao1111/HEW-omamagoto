@@ -56,6 +56,7 @@ go build .                          # 実行ファイル omamagoto-server（Wind
 | `position` | カメラから位置が届いたとき（そのまま流す。`cam` は外す） |
 | `swing` | カメラが振り下ろしを見たとき |
 | `items` | コンロのカメラ（`camera/veg_watch.py`）が今見えている野菜のリストを送ってきたとき（そのまま流す。`zone`・`items: [{item, x, y}]`。何も見えないときは `items: []`）（2026-12-08） |
+| `door` | 電子レンジのカメラ（`camera/door_watch.py --server ws://localhost:9000/camera`）が扉の開き具合を送ってきたとき（そのまま流す。`open`・`angle`〔度。無いこともある〕）（2026-12-15） |
 | `cut` | カメラが「切った」を確定したとき（`count` は今のピース数） |
 | `add` | カメラが「フライパン・皿に入った」を確定したとき（`count` は増えた数） |
 | `season` | 塩・こしょうを振ったとき |

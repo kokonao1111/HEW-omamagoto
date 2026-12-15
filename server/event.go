@@ -168,6 +168,13 @@ type Items struct {
 	Items []SeenItem
 }
 
+// Door は電子レンジの扉の開き具合（2026-12-15）。電子レンジのカメラ（door_watch.py --server）が送る。
+// angle は閉めたときから開いた角度（度）。無くてもよい
+type Door struct {
+	Open  bool
+	Angle *float64
+}
+
 // SeenItem は Items の 1 つ
 type SeenItem struct {
 	Item string  `json:"item"`
@@ -258,6 +265,13 @@ func cameraEvent(kind string, f fields) (CameraEvent, error) {
 			}
 		}
 		return e, nil
+	case "door":
+		var e Door
+		if e.Open, err = need[bool](f, "open"); err != nil {
+			return nil, err
+		}
+		e.Angle, err = maybe[float64](f, "angle")
+		return e, err
 	case "hand":
 		var e Hand
 		e.Present, err = need[bool](f, "present")
@@ -297,6 +311,12 @@ type SwingOut struct{ Item string }
 type ItemsOut struct {
 	Zone  string
 	Items []SeenItem
+}
+
+// DoorOut は電子レンジの扉の開き具合。カメラから来たものをそのまま流す（2026-12-15）
+type DoorOut struct {
+	Open  bool
+	Angle *float64
 }
 
 // SeasonOut は調味料が入った。item は役割の名前（salt・pepper）
@@ -373,6 +393,12 @@ func eventJSON(ev ServerEvent) any {
 			Zone  string `json:"zone"`
 			Items []item `json:"items"`
 		}{"items", e.Zone, items}
+	case DoorOut:
+		return struct {
+			Event string  `json:"event"`
+			Open  bool    `json:"open"`
+			Angle *jFloat `json:"angle,omitempty"`
+		}{"door", e.Open, one(e.Angle)}
 	case SeasonOut:
 		return struct {
 			Event   string `json:"event"`
