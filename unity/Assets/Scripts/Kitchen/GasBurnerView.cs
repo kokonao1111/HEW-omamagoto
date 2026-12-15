@@ -10,7 +10,7 @@ namespace Omamagoto.Kitchen
     /// - fire：火の強さ（0=切、1=弱、2=中、3=強）に合わせて、炎口から青い炎を出す。前のつまみが、その強さの所まで回る
     ///   （「消」は 3 時の向き。右回りに回すほど強い。GasBurnerShape.KnobDegrees）。
     ///   angle（つまみの角度。度）も届いたら、本物のコンロのように、つまみをその角度まで回し、回した分だけ炎をなめらかに強くする
-    ///   （30 度で弱火がつき、120 度で強火。GasBurnerShape.FlameAtAngle）。2026-12-01
+    ///   （15 度で弱火がつき、180 度で強火。GasBurnerShape.FlameAtAngle）。2026-12-01、境目は 2026-12-15 に変えた
     /// - 火がついた瞬間は、炎と光がボッと大きくなってから、元の大きさにもどる。火の粉がパッと四方へ飛ぶ
     /// - 中火・強火は、フライパンのまわりからオレンジの火の粉が舞い上がり、炎のまわりが青くにじんで光る（FireParticles。2026-12-08「もっと派手に」）
     /// - reset：火を消す
@@ -199,7 +199,7 @@ namespace Omamagoto.Kitchen
             secondsSinceIgnition += Time.deltaTime;
 
             float turn = 1 - Mathf.Exp(-Time.deltaTime / (knobTurnSeconds / 3));
-            knobAngle = Mathf.Lerp(knobAngle, targetKnob, turn); // 0〜180 度なので、ふつうに近づける（LerpAngle だと 180 度で逆に回る）
+            knobAngle = Mathf.Lerp(knobAngle, targetKnob, turn); // 0〜270 度なので、ふつうに近づける（LerpAngle だと 180 度より先で逆に回る）
             Apply();
         }
 
