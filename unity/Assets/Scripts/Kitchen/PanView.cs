@@ -124,6 +124,7 @@ namespace Omamagoto.Kitchen
             router.OnServe -= HandleServe;
             router.OnReset -= HandleReset;
             SetPresent(true); // 次に動かすときは、ある状態から
+            KitchenLayout.PanOffset = Vector3.zero;
         }
 
         // ---------------- 本物のフライパンがあるか（12-15） ----------------
@@ -396,12 +397,22 @@ namespace Omamagoto.Kitchen
         //   - はなしたときの勢いは残さない（どこかへすべっていかないように）
         // 物理で動いたあと、五徳の上にほぼまっすぐ止まったら、元の位置にぴったりもどして止める
 
-        enum HoldState { Resting, Held, Placing, Lowering, Free }
+        enum HoldState { Resting, Held, Placing, Lowering, Free, Tracked }
 
         /// <summary>はなした所が、五徳からこれだけ以内（m。横）なら、五徳の上へ吸いよせて置く</summary>
         const float BurnerSnapRadius = 0.07f;
         /// <summary>ゆっくり下ろす速さ（m/秒）</summary>
         const float LowerSpeed = 0.3f;
+        /// <summary>
+        /// カメラが見た本物のフライパンが、五徳からこれだけ以内（m。横）なら「コンロの上」（火が当たる・焼ける）とする（12-15）。
+        /// 本物のコンロ（板。横 155・奥行き 170 mm くらい）の上なら、まん中からずれて置いても火が当たる。
+        /// 12-15：はじめはこの中では五徳のまん中に寄せていたが、板の上で動かしてもついてこず「反応がすごい遅い」→ 本物の場所に置く
+        /// </summary>
+        public const float CameraSnapRadius = 0.10f;
+        /// <summary>カメラが見た位置へ追いつくまでの時間（秒）のめやす（12-15。0.12 秒だと遅かった）</summary>
+        const float CameraFollowSeconds = 0.06f;
+        /// <summary>五徳のまん中からこれより近ければ、ぴったりまん中に置く（m。いつものように置いた＝Resting にもどす）</summary>
+        const float CameraCenterRadius = 0.006f;
 
         [Header("物理（はなしたとき）")]
         [Tooltip("フライパンの重さ（kg）。柄の重さで、はしにのせると柄の方へかたむく")]
@@ -415,6 +426,7 @@ namespace Omamagoto.Kitchen
         Quaternion restRotation;
         HoldState holdState = HoldState.Resting;
         Vector3 holdPosition;      // 手の位置（持っているとき）
+        Vector3 trackTarget;       // カメラが見た本物のフライパンの、底の真ん中（12-15）
         Quaternion holdRotation;
         Vector3 lastVelocity;
         float lastShakeTime = -999;
@@ -494,6 +506,46 @@ namespace Omamagoto.Kitchen
             holdRotation = rotation;
         }
 
+        /// <summary>
+        /// コンロのカメラが見た本物のフライパンの場所（底の真ん中。高さは使わない）へ、Unity のフライパンを動かす（12-15）。
+        /// 毎回呼んでよい。五徳から 10 cm 以内（本物のコンロの上）なら五徳の上にのせる（火が当たる・焼ける）。ほかの所なら、下の物（天板・台・まな板）の上に置く。
+        /// 傾き・振る動きは使わない（まっすぐのまま。傾き・振りはフライパンに付ける M5 の担当）。マウスで持っているあいだは、マウスが優先
+        /// </summary>
+        public void FollowCamera(Vector3 seen)
+        {
+            if (holdState == HoldState.Held) return;
+            var flat = new Vector2(seen.x - restPosition.x, seen.z - restPosition.z);
+            Vector3 target;
+            if (flat.magnitude < CameraCenterRadius) target = restPosition;
+            else
+            {
+                target = new Vector3(seen.x, 0, seen.z);
+                target.y = placement.FootprintTop(target, restRotation); // コンロの上なら五徳の上、外なら天板・台・まな板の上
+            }
+            trackTarget = target;
+            if (holdState == HoldState.Resting && target == restPosition) return; // もう五徳の上にある
+            if (holdState != HoldState.Tracked)
+            {
+                if (!body.isKinematic)
+                {
+                    body.linearVelocity = Vector3.zero;
+                    body.angularVelocity = Vector3.zero;
+                }
+                body.isKinematic = true;
+                body.useGravity = false;
+                holdState = HoldState.Tracked;
+            }
+        }
+
+        /// <summary>カメラが止まった：五徳の上（いつもの場所）へもどす（12-15）</summary>
+        public void StopFollowingCamera()
+        {
+            if (holdState == HoldState.Tracked) holdState = HoldState.Placing;
+        }
+
+        /// <summary>カメラが見た場所へ動かしているか（五徳の上に着いて止まったら false）</summary>
+        public bool IsFollowingCamera => holdState == HoldState.Tracked;
+
         /// <summary>手をはなす。コンロの近くなら五徳の上へ置く。ほかの所なら、まっすぐにしてゆっくり下ろし、ふれたら物理にまかせる</summary>
         public void Release()
         {
@@ -540,6 +592,32 @@ namespace Omamagoto.Kitchen
             else if (holdState == HoldState.Placing) PlaceOnBurner();
             else if (holdState == HoldState.Lowering) LowerDown();
             else if (holdState == HoldState.Free) WatchFree();
+            else if (holdState == HoldState.Tracked) MoveTracked();
+            // カメラで動かしているあいだは、野菜の置き場・塩こしょうの落ちる所なども、いっしょにずらす（12-15）
+            KitchenLayout.PanOffset = holdState == HoldState.Tracked ? body.position - restPosition : Vector3.zero;
+        }
+
+        /// <summary>
+        /// カメラが見た場所へ、なめらかに動かす（12-15）。下の物（五徳・天板・まな板など）にめりこまないよう、その上を通す。
+        /// 五徳の上に着いたら、いつものように置いた（Resting）ことにする
+        /// </summary>
+        void MoveTracked()
+        {
+            float dt = Time.fixedDeltaTime;
+            float k = 1 - Mathf.Exp(-dt / CameraFollowSeconds);
+            Vector3 current = body.position;
+            Vector3 next = Vector3.MoveTowards(current, Vector3.Lerp(current, trackTarget, k), holdMaxSpeed * dt);
+            next.y = Mathf.Max(next.y, placement.FootprintTop(next, restRotation)); // 横に動くあいだ、五徳のふちなどにめりこまない
+            if (Vector3.Distance(next, trackTarget) < 0.0005f) next = trackTarget;
+            body.MovePosition(next);
+            body.MoveRotation(Quaternion.RotateTowards(body.rotation, restRotation, 240f * dt));
+            WakePieces();
+            if (next == restPosition && trackTarget == restPosition)
+            {
+                holdState = HoldState.Resting;
+                body.MovePosition(restPosition);
+                body.MoveRotation(restRotation);
+            }
         }
 
         /// <summary>五徳の上の元の位置へ、すっと置く（横に動かしてから、まっすぐ下ろす。五徳の爪にめりこまないように）</summary>
@@ -666,6 +744,10 @@ namespace Omamagoto.Kitchen
         float HeatReachFactor()
         {
             if (holdState == HoldState.Resting) return 1;
+            // カメラで動かしているときは、本物のコンロの上（五徳から 10 cm 以内）にあれば火が当たる（12-15）
+            if (holdState == HoldState.Tracked
+                && new Vector2(transform.position.x - restPosition.x, transform.position.z - restPosition.z).magnitude < CameraSnapRadius
+                && transform.position.y < restPosition.y + 0.01f) return 1;
             float away = Vector3.Distance(transform.position, restPosition);
             return 1 - Mathf.Clamp01((away - 0.005f) / Mathf.Max(heatReach, 1e-4f));
         }

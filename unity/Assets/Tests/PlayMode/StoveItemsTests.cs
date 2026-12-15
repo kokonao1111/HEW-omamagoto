@@ -90,7 +90,7 @@ namespace Omamagoto.Tests
             float trivetTop = KitchenLayout.ToWorld(0, 0, KitchenLayout.TrivetTopZ).y;
             Transform shape = view.Visible("pepper")[0];
             bool onTrivet = false;
-            for (float waited = 0; waited < 3f && !onTrivet; waited += Time.deltaTime)
+            for (float waited = 0; waited < 6f && !onTrivet; waited += Time.deltaTime) // フライパンは 3 秒見えないと消える
             {
                 camera.Items("stove", pepper);
                 yield return null;
@@ -105,6 +105,88 @@ namespace Omamagoto.Tests
 
             // カメラが止まる → ある（カメラなし・マウスのテストのとき）
             yield return Wait.Until(() => KitchenLayout.PanPresent, 3, "カメラが止まっても、フライパンがないまま");
+        }
+
+        [UnityTest]
+        public IEnumerator カメラの物は_一瞬一覧から消えても残り_しばらく消えたままならかくれる()
+        {
+            // 12-15：にんじんが 0.1〜1 秒消えるたびに、出し直してカクカクした
+            var camera = new LocalEventSender("server", routerObject.GetComponent<EventRouter>());
+            var pepper = new SeenItem { Item = "pepper", X = 0.2f, Y = 0.1f };
+            camera.Items("stove", pepper);
+            yield return null;
+            Transform shape = view.Visible("pepper")[0];
+
+            camera.Items("stove"); // 一瞬見えない
+            yield return null;
+            Assert.IsTrue(shape.gameObject.activeSelf, "一瞬見えないだけで消えた");
+            camera.Items("stove", pepper);
+            yield return null;
+            Assert.AreEqual(1, view.VisibleCount, "出し直して 2 つになった");
+            Assert.AreSame(shape, view.Visible("pepper")[0], "同じ物でなく、出し直した");
+
+            // 見えないまま 0.5 秒より長く → かくれる
+            bool hidden = false;
+            for (float waited = 0; waited < 2f && !hidden; waited += Time.deltaTime)
+            {
+                camera.Items("stove");
+                yield return null;
+                hidden = view.VisibleCount == 0;
+            }
+            Assert.IsTrue(hidden, "見えなくなっても消えない");
+        }
+
+        [UnityTest]
+        public IEnumerator カメラの物は_フライパンの中でも物理にならず_カメラの位置にいて焼ける()
+        {
+            // 12-15：物理になると、カメラの位置を 15 mm 動くまで追わず、フライパンの当たり判定に押されてはじかれた
+            var router = routerObject.GetComponent<EventRouter>();
+            var panObject = new GameObject("Pan");
+            panObject.SetActive(false);
+            panObject.transform.position = KitchenLayout.PanBottomCenter;
+            var pan = panObject.AddComponent<PanView>();
+            TestFields.Set(pan, "router", router);
+            panObject.SetActive(true);
+            var camera = new LocalEventSender("server", router);
+            try
+            {
+                float panU = KitchenLayout.BurnerX / KitchenLayout.StoveWidth;
+                float centerV = (KitchenLayout.StoveY + KitchenLayout.StoveDepth / 2) / (KitchenLayout.StoveY + KitchenLayout.StoveDepth);
+                float offV = centerV + 0.03f / ((KitchenLayout.StoveY + KitchenLayout.StoveDepth) / 1000f); // まん中から奥へ 30 mm
+                var seenPan = new SeenItem { Item = StoveItemsView.PanItem, X = panU, Y = centerV };
+                var pepper = new SeenItem { Item = "pepper", X = panU, Y = offV };
+                for (float waited = 0; waited < 2f; waited += Time.deltaTime)
+                {
+                    camera.Items("stove", seenPan, pepper);
+                    yield return null;
+                }
+                Transform shape = view.Visible("pepper")[0];
+                Assert.IsTrue(shape.GetComponent<Rigidbody>().isKinematic, "カメラの物が物理になった");
+                Assert.IsTrue(pan.Present, "フライパンが出ていない");
+                Assert.IsTrue(shape.TryGetComponent(out CookablePiece cookable) && Contains(pan.InPan, cookable), "フライパンの中で焼ける物になっていない");
+
+                // 15 mm より小さく動かしても、ついてくる
+                float movedV = offV - 0.01f / ((KitchenLayout.StoveY + KitchenLayout.StoveDepth) / 1000f); // 手前へ 10 mm
+                Vector3 goal = KitchenLayout.StoveAreaToWorld(panU, movedV);
+                bool followed = false;
+                for (float waited = 0; waited < 2f && !followed; waited += Time.deltaTime)
+                {
+                    camera.Items("stove", seenPan, new SeenItem { Item = "pepper", X = panU, Y = movedV });
+                    yield return null;
+                    followed = Mathf.Abs(shape.position.z - goal.z) < 0.002f;
+                }
+                Assert.IsTrue(followed, $"10 mm 動かしたのについてこない（{shape.position.z} → {goal.z}）");
+            }
+            finally
+            {
+                Object.Destroy(panObject);
+            }
+        }
+
+        static bool Contains(System.Collections.Generic.IReadOnlyList<CookablePiece> list, CookablePiece piece)
+        {
+            for (int i = 0; i < list.Count; i++) if (list[i] == piece) return true;
+            return false;
         }
 
         [UnityTest]

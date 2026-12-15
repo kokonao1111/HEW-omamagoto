@@ -115,7 +115,7 @@ namespace Omamagoto.Kitchen
             // ガスコンロ（天板）と五徳
             if (CircleHitsRect(x, y, r, KitchenLayout.StoveX, KitchenLayout.StoveY, KitchenLayout.StoveWidth, KitchenLayout.StoveDepth))
                 top = Mathf.Max(top, KitchenLayout.StoveTopZ);
-            Vector2 burner = KitchenLayout.PanCenterMm;
+            Vector2 burner = KitchenLayout.PanRestCenterMm; // 五徳はいつもの場所（フライパンを動かしても動かない）
             if (Vector2.Distance(new Vector2(x, y), burner) < r + TrivetRadiusMm) top = Mathf.Max(top, KitchenLayout.TrivetTopZ);
             // まな板・電子レンジ・皿
             if (CircleHitsRect(x, y, r, KitchenLayout.BoardX, KitchenLayout.BoardY, KitchenLayout.BoardWidth, KitchenLayout.BoardDepth))

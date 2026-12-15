@@ -87,8 +87,17 @@ namespace Omamagoto.Kitchen
         /// <summary>バーナーの真ん中（天板の上面）</summary>
         public static Vector3 BurnerCenter => ToWorld(StoveX + BurnerX, StoveY + StoveDepth / 2, StoveTopZ);
 
-        /// <summary>フライパンの底の真ん中（バーナーの五徳の上）</summary>
-        public static Vector3 PanBottomCenter => BurnerCenter + Vector3.up * (TrivetTopZ - StoveTopZ) / 1000f;
+        /// <summary>フライパンのいつもの場所の、底の真ん中（バーナーの五徳の上）</summary>
+        public static Vector3 PanRestBottomCenter => BurnerCenter + Vector3.up * (TrivetTopZ - StoveTopZ) / 1000f;
+
+        /// <summary>
+        /// フライパンが、いつもの場所（五徳の上）からどれだけずれているか（m）。コンロのカメラが見た本物のフライパンに合わせて
+        /// 動かしているとき、PanView が毎回入れる（12-15）。マウスで持っているときなどは 0（前のとおり、いつもの場所で考える）
+        /// </summary>
+        public static Vector3 PanOffset;
+
+        /// <summary>今のフライパンの底の真ん中（ふだんは五徳の上。カメラで動かしたら、その場所）</summary>
+        public static Vector3 PanBottomCenter => PanRestBottomCenter + PanOffset;
 
         /// <summary>
         /// コンロのあたりの位置 → Unity の位置。カメラで見た物（items の zone: "stove"）を置くのに使う。
@@ -114,16 +123,19 @@ namespace Omamagoto.Kitchen
         }
 
         /// <summary>フライパンの中の底の高さ（mm）。五徳の上にのったフライパンの、底の板の厚さの分だけ上（frying_pan.glb を直径 180 mm に縮めた形）</summary>
-        public const float PanFloorZ = TrivetTopZ + 3.5f;
+        public static float PanFloorZ => TrivetTopZ + 3.5f + PanOffset.y * 1000; // カメラで動かしたら、その高さ（12-15）
 
         /// <summary>フライパンのふちの上の高さ（mm）</summary>
-        public const float PanRimZ = TrivetTopZ + 35;
+        public static float PanRimZ => TrivetTopZ + 35 + PanOffset.y * 1000;
 
         /// <summary>フライパンの中（ふちの内側）とみなす半径（mm）</summary>
         public const float PanInnerRadius = PanRadius - 10;
 
-        /// <summary>フライパンの真ん中（現実の位置 mm。バーナーの上）</summary>
-        public static Vector2 PanCenterMm => new Vector2(StoveX + BurnerX, StoveY + StoveDepth / 2);
+        /// <summary>フライパンのいつもの場所の真ん中（現実の位置 mm。バーナーの上）</summary>
+        public static Vector2 PanRestCenterMm => new Vector2(StoveX + BurnerX, StoveY + StoveDepth / 2);
+
+        /// <summary>今のフライパンの真ん中（現実の位置 mm。カメラで動かしたら、その場所。12-15）</summary>
+        public static Vector2 PanCenterMm => PanRestCenterMm + new Vector2(PanOffset.x, PanOffset.z) * 1000;
 
         /// <summary>
         /// コンロのあたりで、物を置いたときにのる面の高さ（mm）。x・y は現実の位置（mm）。
@@ -133,7 +145,9 @@ namespace Omamagoto.Kitchen
         {
             float fromPan = Distance(x, y, PanCenterMm.x, PanCenterMm.y);
             if (PanPresent && fromPan < PanInnerRadius) return PanFloorZ;  // ふちの内側
-            if (!PanPresent && fromPan < TrivetRadiusMm) return TrivetTopZ; // フライパンがない：五徳の上（12-15）
+            // フライパンがない・五徳からどかした（12-15）：五徳の上
+            bool trivetOpen = !PanPresent || PanOffset.sqrMagnitude > 0.005f * 0.005f;
+            if (trivetOpen && Distance(x, y, PanRestCenterMm.x, PanRestCenterMm.y) < TrivetRadiusMm) return TrivetTopZ;
             bool onStove = x >= StoveX && x <= StoveX + StoveWidth && y >= StoveY && y <= StoveY + StoveDepth;
             if (onStove) return StoveTopZ;
             // コンロの外：まな板の上・電子レンジの上（12-07。台のどこへでも置けるようにしたので、めりこまないように）

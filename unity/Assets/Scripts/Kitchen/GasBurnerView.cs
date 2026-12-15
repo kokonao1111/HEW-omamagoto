@@ -272,7 +272,9 @@ namespace Omamagoto.Kitchen
         float PanOnBurner()
         {
             if (pan == null) return 0;
-            float away = Vector3.Distance(pan.position, KitchenLayout.PanBottomCenter);
+            // 五徳の上（いつもの場所）から。横は、本物のコンロの上（10 cm 以内）なら五徳の上とみなす（カメラで動かしたとき。12-15）
+            Vector3 offset = pan.position - KitchenLayout.PanRestBottomCenter;
+            float away = Mathf.Abs(offset.y) + Mathf.Max(0, new Vector2(offset.x, offset.z).magnitude - PanView.CameraSnapRadius);
             float tilt = Vector3.Angle(pan.up, Vector3.up);
             return (1 - Mathf.Clamp01((away - 0.008f) / 0.02f)) * (1 - Mathf.Clamp01((tilt - 4) / 8));
         }

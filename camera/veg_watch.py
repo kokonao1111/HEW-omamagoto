@@ -44,7 +44,7 @@ from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
 from camera_source import open_or_exit  # noqa: E402
 from color_check import Steady, keep_right_colors  # noqa: E402
-from veg_orient import carrot_angle  # noqa: E402
+from veg_orient import SteadyAngle, carrot_angle_sure  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "camera" / "config" / "veg_stove.json"
@@ -53,12 +53,16 @@ FOLLOW_SECONDS = 2.0  # これだけおきに、カメラのずれを計算し�
 SNAPSHOT_PATH = ROOT / "camera" / "captures" / "veg_view.jpg"  # 今の画面（1 秒ごとに上書き。窓が見えないときに確かめる用）
 RAW_SNAPSHOT_PATH = ROOT / "camera" / "captures" / "veg_raw.jpg"  # 同じときの元の映像
 CORNER_NAMES = ["左手前", "右手前", "右奥", "左奥"]
-# Unity のコンロ（KitchenLayout と同じ数字。2026-11-24 に実物の台に合わせた：1 口、台の手前から 20 mm の所から奥行き 300 mm）
-STOVE_Y, STOVE_DEPTH = 20, 300
+# Unity のコンロ（KitchenLayout と同じ数字。2026-11-24 に実物の台に合わせた：1 口、台の手前から 20 mm の所から奥行き 300 mm。
+# 12-15：Unity を本物の場所（手前から 8 mm・奥行き 240 mm）に直したのに、ここが前のままで、前後の動きが 2 割小さく出ていたので合わせた）
+STOVE_Y, STOVE_DEPTH = 8, 240
 # Unity のフライパンの真ん中（コンロのあたりの位置。1 口なので左右の真ん中、奥行きの真ん中。StoveAreaToWorld と同じ決め方）
 PAN_CENTER = (0.5, (STOVE_Y + STOVE_DEPTH / 2) / (STOVE_Y + STOVE_DEPTH))
 # Unity のコンロの横幅とフライパンの半径（mm。KitchenLayout.StoveWidth・PanRadius と同じ）
 STOVE_WIDTH, PAN_RADIUS = 230, 90
+STOVE_X_MM = 660        # コンロの左はし（台の左はしから mm。table_layout.json・KitchenLayout と同じ。12-15）
+TABLE_MM = (900, 340)   # 台の横幅・奥行き（mm）
+CARROT_FORGET_SECONDS = 1.0  # にんじんがこれだけ見えなければ、ならした向きを忘れる（12-15）
 STOVE_TOP_MM = (230, 240)  # 4 すみでかこんだコンロの天板の 横・奥行き（mm。table_layout.json のコンロ。向きの角度を出すのに使う。12-15）
 # コンロのカメラが受け持つ範囲（Unity のコンロのあたりの u・v。コンロの前の台もふくむ）。
 # u が -0.15 より小さい（コンロの左はしから 35 mm より左＝まな板のほう）物は、センターのカメラの受け持ち
@@ -108,6 +112,11 @@ class StoveMapping:
 
     def __init__(self, frame_size):
         self.width, self.height = frame_size
+        # 4 すみでかこんだ本物のコンロの、台の上の 4 すみ（mm。左手前・右手前・右奥・左奥）。センターの位置合わせ（k）から（12-15）
+        self.real_mm = load_real_stove_mm()
+        self._unit_to_mm = None
+        if self.real_mm is not None:
+            self._unit_to_mm = cv2.getPerspectiveTransform(np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]), np.float32(self.real_mm))
         self.orientation = 0  # 0〜7（4 通りの回転 × 裏返すかどうか）
         self.reference_corners = None  # 4 隅を決めたときの [左手前, 右手前, 右奥, 左奥]（画素）
         self.corners = None  # 今のカメラの向きでの 4 隅（reference_corners をカメラのずれの分だけずらしたもの）
@@ -142,11 +151,24 @@ class StoveMapping:
         4 隅をクリックしてあれば、その四角をコンロの天板とし、四角より手前は台の上になる。
         フライパンの真ん中に合わせた所があれば、そこがフライパンの真ん中に来るようにゆがめる"""
         u, v = self.to_stove_raw(point)
-        if self.corners is not None:
+        if self.corners is not None and self._unit_to_mm is not None:
+            # 12-15：4 すみは本物のコンロ（横 155・奥行き 170 mm くらい）をかこんでいるのに、Unity のガスコンロ（230 × 240 mm）として
+            # 計算していて、動きが 1.5 倍に出て、場所も数 cm ずれた → 台の上の mm にしてから、Unity の u・v にする
+            x, y = self.to_mm(point)
+            u, v = (x - STOVE_X_MM) / STOVE_WIDTH, y / (STOVE_Y + STOVE_DEPTH)
+        elif self.corners is not None:
             v = (STOVE_Y + v * STOVE_DEPTH) / (STOVE_Y + STOVE_DEPTH)  # 天板の上（0〜1）→ 台の手前からの位置
         if self.anchor is None:
             return u, v
         return bend(u, self.anchor[0], PAN_CENTER[0]), bend(v, self.anchor[1], PAN_CENTER[1])
+
+    def to_mm(self, point):
+        """映像の画素 → 台の上の (x mm, y mm)（台の左手前が原点。x 右・y 奥）。本物のコンロの mm がなければ、天板 230 × 240 mm とみなす"""
+        a, b = self.to_stove_raw(point)
+        if self._unit_to_mm is None:
+            return STOVE_X_MM + a * STOVE_TOP_MM[0], STOVE_Y + b * STOVE_TOP_MM[1]
+        x, y = cv2.perspectiveTransform(np.float32([[[a, b]]]), self._unit_to_mm)[0][0]
+        return float(x), float(y)
 
     def set_anchor(self, raw_point):
         """今の位置（合わせる前の u, v）を、フライパンの真ん中にする"""
@@ -214,6 +236,29 @@ class StoveMapping:
         if REFERENCE_PATH.exists() and self.reference_corners is not None:
             self.alignment.set_reference(cv2.imread(str(REFERENCE_PATH)))
             self.has_reference = True
+
+
+def load_real_stove_mm():
+    """
+    本物のコンロの 4 すみ（台の上の mm。左手前・右手前・右奥・左奥）を、センターの位置合わせ（calib_cam4.json の k ＝ "pan"）から出す（12-15）。
+    センターを合わせ直せば、こちらもいっしょに変わる。読めなければ None
+    """
+    path = ROOT / "camera" / "config" / "calib_cam4.json"
+    try:
+        from calibration import Calibration
+        data = json.loads(path.read_text(encoding="utf-8"))
+        calib = Calibration(path, tuple(data.get("frame", [640, 360])))
+        if not calib.has_table or "pan" not in data.get("zones", {}):
+            return None
+        points = sorted((calib.to_table(p) for p in data["zones"]["pan"]), key=lambda p: p[1])
+    except Exception as error:  # noqa: BLE001
+        print("本物のコンロの mm を読めません（センターの位置合わせ）:", error)
+        return None
+    front = sorted(points[:2], key=lambda p: p[0])
+    back = sorted(points[2:], key=lambda p: p[0])
+    corners = [front[0], front[1], back[1], back[0]]
+    print("本物のコンロの 4 すみ（mm。センターの位置合わせから）:", [[round(float(c)) for c in p] for p in corners])
+    return [[float(c) for c in p] for p in corners]
 
 
 def bend(value, source, target):
@@ -378,8 +423,12 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
 def main():
     ap = argparse.ArgumentParser(description="カメラで見つけたピーマン・ブロッコリーを、Unity のコンロの上に出す（試し用）")
     ap.add_argument("--camera", default="2", help="カメラの番号か、映像の URL")
-    ap.add_argument("--no-pan-anchor", action="store_true",
-                    help="フライパンを目印にしない（前のとおり、4 隅・向きだけで位置を決める）")
+    # 12-15：ふだんはフライパンを目印にしない（4 すみだけで位置を決める）。フライパンをときどきまちがった黒い所に見つけ、
+    # そのたびに、にんじんが コンロの左はし (0.0) まで飛んで、すべるようにもどってカクカクした（2 秒に 1 回くらい）。
+    # 4 すみからの位置とフライパンを目印にした位置は、2 cm くらいしかちがわなかった
+    ap.add_argument("--pan-anchor", action="store_true",
+                    help="フライパンを目印にして位置を決める（コンロの 4 すみがずれているとき用。フライパンを見まちがえると位置が飛ぶ）")
+    ap.add_argument("--no-pan-anchor", action="store_true", help="（前の指定。今はこれがふつう）")
     ap.add_argument("--model", default=str(KITCHEN_MODEL if KITCHEN_MODEL.exists() else ROOT / "models" / "test_green.onnx"))
     ap.add_argument("--conf", type=float, default=0.4)
     ap.add_argument("--per-kind", type=int, default=1, help="野菜の種類ごとに出す数（いちばん自信のある物から）。はじめはピーマン 1 つ・ブロッコリー 1 つ")
@@ -396,6 +445,8 @@ def main():
     detector = OnnxDetector(args.model, args.conf)
     print("学習モデル:", list(detector.names.values()), detector.device)
     mapping = StoveMapping((args.width, args.height))
+    carrot_steady = SteadyAngle()  # にんじんの向きをならす（センターと同じ。12-15）
+    carrot_seen_at = 0.0
     pan_finder = PanFinder(robust=True)  # 黒いフライパンを、色と形で見つける（学習モデルにはまだない。2026-12-01）。robust：持ち手が黒い床につながっても見つける（12-15）
     steady = Steady(frames=2)  # 野菜は、続けて 2 回見えたときだけ使う（一瞬だけのまちがいを捨てる）
     sender = CameraSender(args.server)
@@ -435,9 +486,14 @@ def main():
         pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
         items = []
         kept = []
+        carrot_angled = False  # この回、にんじんの向きをもう測ったか（いちばん自信のある 1 本だけ。best_per_kind は自信の高い順）
+        if any(d.cls == "carrot" for d in detections):
+            carrot_seen_at = time.time()
+        elif time.time() - carrot_seen_at > CARROT_FORGET_SECONDS:
+            carrot_steady.reset()  # しばらく見えなければ、前の向きを忘れる（次のにんじんは、その向きから）
         for d in detections:
             # フライパンが見えていれば、フライパンを目印にする（フライパンの中の野菜は、画面でもフライパンの中に出る。12-01）
-            u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and not args.no_pan_anchor else mapping.to_stove(d.center)
+            u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and args.pan_anchor else mapping.to_stove(d.center)
             # コンロのあたり（コンロの前の台もふくむ）の野菜だけを送る。まな板のほうに寄った物は、センターのカメラ（main.py）の受け持ち
             # （送ると、同じ野菜が Unity のまな板とコンロの両方に出た。12-01）。はじめフライパンの中だけにしたら、コンロの前に置いた野菜が出なかった
             # フライパンがないときも同じ範囲で判定する（前はフライパンが見えるときだけで、映像の上のはしに写った
@@ -449,23 +505,28 @@ def main():
                 continue
             kept.append(d)
             item = {"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)}
-            # 向き（12-15。にんじんで、葉っぱが見えるときだけ）：コンロの天板の上の mm にして角度を出す（天板は台と同じ向き）
-            if d.cls == "carrot" and mapping.corners is not None:
-                def to_mm(p):
-                    a, b = mapping.to_stove_raw(p)
-                    return a * STOVE_TOP_MM[0], b * STOVE_TOP_MM[1]
-                rot = carrot_angle(frame, (d.x1, d.y1, d.x2, d.y2), to_mm)
-                if rot is not None:
-                    item["rot"] = round(rot, 1)
+            # 向き（12-15。にんじん）：コンロの天板の上の mm にして角度を出す（天板は台と同じ向き）。
+            # センターと同じく SteadyAngle でならす（毎回の向きをそのまま送ると、ゆれて、ときどき 180 度ひっくり返った）。
+            # 葉っぱが見えないときも、体の細長い向き（前に近いほう）で続ける。にんじんは 1 本ぶんだけならす（いちばん自信のある物）
+            if d.cls == "carrot" and mapping.corners is not None and not carrot_angled:
+                measured = carrot_angle_sure(frame, (d.x1, d.y1, d.x2, d.y2), mapping.to_mm)
+                if measured is not None:
+                    carrot_steady.update(measured[0], sure=measured[1])
+                if carrot_steady.value is not None:
+                    item["rot"] = round(float(carrot_steady.value), 1)
+                carrot_angled = True
             items.append(item)
         detections = kept
         # 本物のフライパンも送る（12-15）。Unity は、これが来ているあいだだけフライパンを出す（置いていないのに出ていた）。
-        # 野菜と同じ範囲の中だけ（コンロのあたりの外の黒い物は数えない）。画面の「見えている野菜」の数には入れない
+        # 画面の「見えている野菜」の数には入れない。
+        # Unity はこの位置へフライパンを動かす（12-15）ので、コンロの外（台の上でこのカメラに見える所）でも送り、0〜1 に寄せない。
+        # 台の外（床・人の服など）の黒い物は送らない
         sent = list(items)
         if pan is not None:
             pu, pv = mapping.to_stove(pan.center)
-            if STOVE_AREA_U[0] <= pu <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= pv <= STOVE_AREA_V[1]:
-                sent.append({"item": "pan", "x": round(min(max(pu, 0.0), 1.0), 3), "y": round(min(max(pv, 0.0), 1.0), 3)})
+            px, py = STOVE_X_MM + pu * STOVE_WIDTH, pv * (STOVE_Y + STOVE_DEPTH)
+            if 0 <= px <= TABLE_MM[0] and 0 <= py <= TABLE_MM[1]:
+                sent.append({"item": "pan", "x": round(pu, 3), "y": round(pv, 3)})
         sender.send({"event": "items", "zone": "stove", "items": sent})  # 見つけるたびに送る
 
         now = time.time()

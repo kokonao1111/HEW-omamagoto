@@ -67,17 +67,38 @@ def carrot_angle(frame, box, to_mm):
     return float(np.degrees(np.arctan2(by - ay, bx - ax)))
 
 
+def carrot_angle_sure(frame, box, to_mm):
+    """
+    carrot_angle と同じ向き（度）と、葉っぱで決めたか（sure）を返す。葉っぱが見えなくても、体の細長い向きを返す
+    （180 度逆かもしれないので sure=False。SteadyAngle が前に近いほうを選ぶ。12-15 コンロのカメラ用）。測れなければ None
+    """
+    axis = carrot_axis(frame, box)
+    if axis is None:
+        return None
+    (ax, ay), (bx, by) = to_mm(axis[0]), to_mm(axis[1])
+    return float(np.degrees(np.arctan2(by - ay, bx - ax))), axis[2]
+
+
 def angle_between(a, b):
     """2 つの角度（度）のちがい（-180〜180）"""
     return (a - b + 180) % 360 - 180
 
 
+JUMP_DEGREES = 90  # 前の向きからこれより大きく変わったら、見まちがいかもしれない
+JUMP_FRAMES = 3    # 大きく変わった向きが、これだけ続けて見えたら信じる（12-15）
+
+
 class SteadyAngle:
-    """向きのゆれをおさえる（前の向きに少しずつ寄せる）。葉っぱが見えないときは、前に近いほうの向きを選ぶ"""
+    """
+    向きのゆれをおさえる（前の向きに少しずつ寄せる）。葉っぱが見えないときは、前に近いほうの向きを選ぶ。
+    12-15：葉っぱを見まちがえて、向きが 1 回だけ 180 度ひっくり返ることがあった（コンロのカメラで 2 分半に何回も）。
+    前から JUMP_DEGREES より大きく変わった向きは、JUMP_FRAMES 回続けて見えるまで使わない（本当に向きを変えたときは、少しおくれてついてくる）
+    """
 
     def __init__(self, smooth=0.6):
         self.smooth = smooth
         self.value = None
+        self.jumps = 0  # 大きく変わった向きが、何回続けて見えたか
 
     def update(self, angle, sure=True):
         """angle：測った向き（度）。sure=False なら 180 度逆かもしれない（前に近いほうにする）"""
@@ -88,8 +109,17 @@ class SteadyAngle:
             return self.value
         if not sure and abs(angle_between(angle + 180, self.value)) < abs(angle_between(angle, self.value)):
             angle += 180
+        if abs(angle_between(angle, self.value)) > JUMP_DEGREES:
+            self.jumps += 1
+            if self.jumps < JUMP_FRAMES:
+                return self.value  # 1・2 回だけなら見まちがいとして使わない
+            self.value = angle % 360  # 続けて見えた：本当に向きを変えた
+            self.jumps = 0
+            return self.value
+        self.jumps = 0
         self.value = (self.value + (1 - self.smooth) * angle_between(angle, self.value)) % 360
         return self.value
 
     def reset(self):
         self.value = None
+        self.jumps = 0
