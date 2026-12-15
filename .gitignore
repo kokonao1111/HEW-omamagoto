@@ -31,3 +31,13 @@ camera/captures/
 
 # 起動の仕組み（tools/launcher.py）のログ
 logs/
+
+# 学習用の写真から作るデータ（train/kitchen_train.py）と、写真用のリポジトリが無いときの写真の置き場所（tools/shoot.py）
+dataset/kitchen/
+dataset/photos/
+
+# Claude Code：チームのスキル（.claude/skills/）だけを git に入れる。自分だけの設定（settings.local.json など）は入れない
+# （自分の PC の git の設定で .claude/ を無視していても、ここが優先される）
+!.claude/
+.claude/*
+!.claude/skills/

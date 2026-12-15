@@ -1,0 +1,18 @@
+{
+  "_説明": "学習用の写真の設定。tools/shoot.py（撮る）と train/kitchen_train.py（学習する）が読む。野菜を足すときは classes に足す（id は英語・フォルダ名になる、name は画面に出る名前）",
+  "photos_dir": "../HEW-omamagoto-photos",
+  "targets": {
+    "home": 80,
+    "board": 150,
+    "nothing": 30
+  },
+  "classes": [
+    {"id": "broccoli", "name": "ブロッコリー"},
+    {"id": "carrot", "name": "にんじん"},
+    {"id": "knife", "name": "包丁"},
+    {"id": "lettuce", "name": "レタス"},
+    {"id": "pepper", "name": "ピーマン"},
+    {"id": "chili", "name": "唐辛子"},
+    {"id": "eggplant", "name": "なす"}
+  ]
+}
