@@ -167,6 +167,8 @@ func TestStampedEventsMatchRequirements(t *testing.T) {
 	check(AddOut{Item: "carrot", Zone: "pan", Count: 1}, `{ "event": "add", "item": "carrot", "zone": "pan", "count": 1 }`)
 	check(SwingOut{Item: "knife"}, `{ "event": "swing", "item": "knife" }`)
 	check(FireOut{Level: 2}, `{ "event": "fire", "level": 2 }`)
+	angle := int32(82)
+	check(FireOut{Level: 2, Angle: &angle}, `{ "event": "fire", "level": 2, "angle": 82 }`)
 	check(ResetOut{}, `{ "event": "reset" }`)
 }
 
@@ -187,4 +189,69 @@ func TestStampedTextIsSameAsRustVersion(t *testing.T) {
 	eq(t, string(b), `{"device":"server","ts":1,"seq":3,"event":"position","item":"carrot","x":0.42,"y":0.5,"rot":15.0,"visible":true}`)
 	b, _ = Stamp(PositionOut{Item: "knife", Tip: xy(0, 1), Visible: true}, 1, 4)
 	eq(t, string(b), `{"device":"server","ts":1,"seq":4,"event":"position","item":"knife","tip":[0.0,1.0],"visible":true}`)
+}
+
+func TestParsesCameraItems(t *testing.T) {
+	// camera/veg_watch.py（コンロのカメラ）が出す形
+	m := parseCamera(t, `{ "device": "camera", "ts": 1, "seq": 9, "event": "items", "zone": "stove", "items": [ { "item": "pepper", "x": 0.3, "y": 0.6 }, { "item": "carrot", "x": 0.7, "y": 0.2 } ] }`)
+	eq(t, m.Event, Items{Zone: "stove", Items: []SeenItem{{Item: "pepper", X: 0.3, Y: 0.6}, {Item: "carrot", X: 0.7, Y: 0.2}}})
+	// 向き（rot）があれば受け取る（12-15）
+	m = parseCamera(t, `{ "device": "camera", "ts": 1, "seq": 11, "event": "items", "zone": "stove", "items": [ { "item": "carrot", "x": 0.7, "y": 0.2, "rot": 135.5 } ] }`)
+	eq(t, m.Event, Items{Zone: "stove", Items: []SeenItem{{Item: "carrot", X: 0.7, Y: 0.2, Rot: f64(135.5)}}})
+	// 何も映っていないとき（空のリスト）も受け付ける
+	m = parseCamera(t, `{ "device": "camera", "ts": 1, "seq": 10, "event": "items", "zone": "stove", "items": [] }`)
+	eq(t, m.Event, Items{Zone: "stove", Items: []SeenItem{}})
+	for _, bad := range []string{
+		`{ "ts": 1, "seq": 1, "event": "items", "items": [] }`,
+		`{ "ts": 1, "seq": 1, "event": "items", "zone": "stove" }`,
+		`{ "ts": 1, "seq": 1, "event": "items", "zone": "stove", "items": [ { "x": 0.1, "y": 0.2 } ] }`,
+	} {
+		if _, err := ParseCameraMessage(bad); err == nil {
+			t.Fatalf("エラーにならなかった: %s", bad)
+		}
+	}
+}
+
+func TestStampedItems(t *testing.T) {
+	b, err := Stamp(ItemsOut{Zone: "stove", Items: []SeenItem{{Item: "pepper", X: 0.3, Y: 0.6}}}, 1, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 9, "event": "items", "zone": "stove", "items": [ { "item": "pepper", "x": 0.3, "y": 0.6 } ] }`)
+	// 向きがあれば、そのまま流す（12-15）
+	b, err = Stamp(ItemsOut{Zone: "stove", Items: []SeenItem{{Item: "carrot", X: 0.3, Y: 0.6, Rot: f64(-90)}}}, 1, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 11, "event": "items", "zone": "stove", "items": [ { "item": "carrot", "x": 0.3, "y": 0.6, "rot": -90 } ] }`)
+	// 空のときは null ではなく [] にする（Unity が「何も無い」と分かるように）
+	b, err = Stamp(ItemsOut{Zone: "stove"}, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 10, "event": "items", "zone": "stove", "items": [] }`)
+}
+
+func TestParsesCameraDoor(t *testing.T) {
+	// camera/door_watch.py --server が出す形
+	m := parseCamera(t, `{ "device": "door", "ts": 1, "seq": 3, "event": "door", "open": true, "angle": 45.0 }`)
+	eq(t, m.Event, Door{Open: true, Angle: f64(45)})
+	m = parseCamera(t, `{ "device": "door", "ts": 1, "seq": 4, "event": "door", "open": false }`)
+	eq(t, m.Event, Door{Open: false})
+	if _, err := ParseCameraMessage(`{ "ts": 1, "seq": 5, "event": "door", "angle": 10 }`); err == nil {
+		t.Fatal("open が無いのにエラーにならなかった")
+	}
+}
+
+func TestStampedDoor(t *testing.T) {
+	b, err := Stamp(DoorOut{Open: true, Angle: f64(45)}, 1, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 9, "event": "door", "open": true, "angle": 45 }`)
+	b, err = Stamp(DoorOut{Open: false}, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 10, "event": "door", "open": false }`)
 }

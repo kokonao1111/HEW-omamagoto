@@ -161,6 +161,29 @@ type Swing struct{ Item string }
 // Hand は手が映っているか
 type Hand struct{ Present bool }
 
+// Items はカメラに今見えている物の一覧（2026-12-08）。コンロのカメラ（veg_watch.py）が、コンロの上の野菜を送る。
+// zone の上の位置（0〜1）。空なら何も見えていない
+type Items struct {
+	Zone  string
+	Items []SeenItem
+}
+
+// Door は電子レンジの扉の開き具合（2026-12-15）。電子レンジのカメラ（door_watch.py --server）が送る。
+// angle は閉めたときから開いた角度（度）。無くてもよい
+type Door struct {
+	Open  bool
+	Angle *float64
+}
+
+// SeenItem は Items の 1 つ。Rot は上から見た向き（度。台の x 右 → y 奥 への左回り。position の rot と同じ）。
+// わかる物（にんじん など）だけ。無ければ出さない（2026-12-15）
+type SeenItem struct {
+	Item string   `json:"item"`
+	X    float64  `json:"x"`
+	Y    float64  `json:"y"`
+	Rot  *float64 `json:"rot,omitempty"`
+}
+
 func ParseCameraMessage(line string) (CameraMessage, error) {
 	f, err := objectFields(line)
 	if err != nil {
@@ -230,6 +253,27 @@ func cameraEvent(kind string, f fields) (CameraEvent, error) {
 		var e Swing
 		e.Item, err = need[string](f, "item")
 		return e, err
+	case "items":
+		var e Items
+		if e.Zone, err = need[string](f, "zone"); err != nil {
+			return nil, err
+		}
+		if e.Items, err = need[[]SeenItem](f, "items"); err != nil {
+			return nil, err
+		}
+		for _, it := range e.Items {
+			if it.Item == "" {
+				return nil, errors.New("items の item が無い")
+			}
+		}
+		return e, nil
+	case "door":
+		var e Door
+		if e.Open, err = need[bool](f, "open"); err != nil {
+			return nil, err
+		}
+		e.Angle, err = maybe[float64](f, "angle")
+		return e, err
 	case "hand":
 		var e Hand
 		e.Present, err = need[bool](f, "present")
@@ -265,6 +309,18 @@ type AddOut struct {
 // SwingOut は包丁を振り下ろした
 type SwingOut struct{ Item string }
 
+// ItemsOut はカメラに今見えている物の一覧。カメラから来たものをそのまま流す（2026-12-08）
+type ItemsOut struct {
+	Zone  string
+	Items []SeenItem
+}
+
+// DoorOut は電子レンジの扉の開き具合。カメラから来たものをそのまま流す（2026-12-15）
+type DoorOut struct {
+	Open  bool
+	Angle *float64
+}
+
 // SeasonOut は調味料が入った。item は役割の名前（salt・pepper）
 type SeasonOut struct {
 	Item    string
@@ -272,8 +328,12 @@ type SeasonOut struct {
 	TotalG  float64
 }
 
-// FireOut は火の強さが変わった
-type FireOut struct{ Level uint8 }
+// FireOut は火の強さが変わった。Angle はつまみを「切」から回した角度（度。わかるときだけ。2026-12-08）。
+// 画面（Unity）は、角度があれば、つまみをその角度まで回し、炎をなめらかに変える
+type FireOut struct {
+	Level uint8
+	Angle *int32
+}
 
 // ResetOut は最初の状態に戻した
 type ResetOut struct{}
@@ -320,6 +380,28 @@ func eventJSON(ev ServerEvent) any {
 			Event string `json:"event"`
 			Item  string `json:"item"`
 		}{"swing", e.Item}
+	case ItemsOut:
+		type item struct {
+			Item string  `json:"item"`
+			X    jFloat  `json:"x"`
+			Y    jFloat  `json:"y"`
+			Rot  *jFloat `json:"rot,omitempty"` // 向き（わかる物だけ。12-15）
+		}
+		items := make([]item, 0, len(e.Items)) // 何も見えていないときも [] にする（null にしない）
+		for _, it := range e.Items {
+			items = append(items, item{it.Item, jFloat(it.X), jFloat(it.Y), one(it.Rot)})
+		}
+		return struct {
+			Event string `json:"event"`
+			Zone  string `json:"zone"`
+			Items []item `json:"items"`
+		}{"items", e.Zone, items}
+	case DoorOut:
+		return struct {
+			Event string  `json:"event"`
+			Open  bool    `json:"open"`
+			Angle *jFloat `json:"angle,omitempty"`
+		}{"door", e.Open, one(e.Angle)}
 	case SeasonOut:
 		return struct {
 			Event   string `json:"event"`
@@ -331,7 +413,8 @@ func eventJSON(ev ServerEvent) any {
 		return struct {
 			Event string `json:"event"`
 			Level uint8  `json:"level"`
-		}{"fire", e.Level}
+			Angle *int32 `json:"angle,omitempty"`
+		}{"fire", e.Level, e.Angle}
 	case ResetOut:
 		return struct {
 			Event string `json:"event"`

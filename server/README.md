@@ -12,6 +12,7 @@ cd server
 go run .                            # config.toml を読み、近くの omamagoto- のデバイスを全部探してつなぐ。止めるのは Ctrl+C
 go run . 別の設定.toml              # 設定ファイルを変える
 go run . --no-ble                   # BLE を使わない（デバイスの無い PC で、カメラと画面だけ試す）
+go run . --knob-too                 # 塩・こしょうのデバイスのつまみ（knob）でも火を変える（デバイス 1 台で振るとつまみを両方試すとき。振った直後の 2 秒はつまみを見ない）
 go test .                           # テスト（実機は要らない）
 go build .                          # 実行ファイル omamagoto-server（Windows は omamagoto-server.exe）を作る
 ```
@@ -37,7 +38,7 @@ go build .                          # 実行ファイル omamagoto-server（Wind
 13:27:30.002 → carrot を切った（3 個）
 ```
 
-位置（`position`）は 1 秒に何十回も来るので表示しない。ログには残る。
+位置（`position`）とコンロのカメラの `items` は 1 秒に何十回も来るので表示しない。ログには残る。
 
 ## 画面とカメラとのつなぎ方（WebSocket）
 
@@ -54,10 +55,12 @@ go build .                          # 実行ファイル omamagoto-server（Wind
 | --- | --- |
 | `position` | カメラから位置が届いたとき（そのまま流す。`cam` は外す） |
 | `swing` | カメラが振り下ろしを見たとき |
+| `items` | コンロのカメラ（`camera/veg_watch.py`）が今見えている野菜のリストを送ってきたとき（そのまま流す。`zone`・`items: [{item, x, y}]`。何も見えないときは `items: []`）（2026-12-08） |
+| `door` | 電子レンジのカメラ（`camera/door_watch.py --server ws://localhost:9000/camera`）が扉の開き具合を送ってきたとき（そのまま流す。`open`・`angle`〔度。無いこともある〕）（2026-12-15） |
 | `cut` | カメラが「切った」を確定したとき（`count` は今のピース数） |
 | `add` | カメラが「フライパン・皿に入った」を確定したとき（`count` は増えた数） |
 | `season` | 塩・こしょうを振ったとき |
-| `fire` | つまみの段階が変わったとき。画面がつながったとき（`hello`）とリセットのあとにも、火がついていれば今の段階を送る |
+| `fire` | つまみの段階が変わったとき（角度が 3 度以上変わったときも）。`angle`（「切」から回した角度・度）も付ける（2026-12-08）。画面がつながったとき（`hello`）とリセットのあとにも、火がついていれば今の段階を送る |
 | `reset` | リセットしたとき |
 
 画面から受け取るもの

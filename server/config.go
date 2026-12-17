@@ -36,6 +36,9 @@ type Config struct {
 	Roles  map[string]Role
 	Season SeasonConfig
 	WS     WSConfig
+	// ShakerAlsoKnob は、塩・こしょうのデバイスのつまみ（knob）でも火を変えるか。
+	// 設定ファイルではなく、起動するときの --knob-too で決める（デバイス 1 台で振るとつまみを両方試すとき。2026-12-08）
+	ShakerAlsoKnob bool
 }
 
 type SeasonConfig struct {

@@ -109,6 +109,9 @@ namespace Omamagoto.Events
 
         /// <summary>位置 y（zone の範囲で 0〜1。奥へ）</summary>
         [JsonProperty("y")] public float Y;
+
+        /// <summary>上から見た向き（度。台の x 右 → y 奥 への左回り。position の rot と同じ）。わかる物（にんじん など）だけ。無ければ null（2026-12-15）</summary>
+        [JsonProperty("rot")] public float? Rotation;
     }
 
     /// <summary>status で届く、デバイス 1 台の状態</summary>

@@ -9,7 +9,9 @@ namespace Omamagoto.Kitchen
     /// カメラに見えている物（ピーマン・ブロッコリーなど）を、コンロの上に出す（試し。2026-11-24）。
     ///
     /// - items（zone: "stove"）：届いた一覧のとおりに、物を出して位置に合わせて動かす。一覧にない物はかくす
-    /// - しばらく items が届かなければ、全部かくす（カメラが止まったとき）
+    /// - items（zone: "microwave_front"。2026-12-15）：電子レンジの前の空いている所に見えた物（電子レンジのカメラが送る）。
+    ///   センターのカメラに写らない所なので、電子レンジのカメラが見る。コンロの一覧とは別に覚えておき、両方を合わせて出す
+    /// - しばらく items が届かなければ、その所の物をかくす（カメラが止まったとき）
     /// - reset：全部かくす
     ///
     /// 形は、models に本番の 3D モデル（GLB）があればそれを使う（2026-11-30。Art/Models/Food の丸ごと版）。
@@ -22,6 +24,7 @@ namespace Omamagoto.Kitchen
     public class StoveItemsView : MonoBehaviour
     {
         const string Zone = "stove";
+        const string MicrowaveFrontZone = "microwave_front";
 
         /// <summary>物の名前（items の item）と、出す 3D モデル</summary>
         [Serializable]
@@ -51,15 +54,51 @@ namespace Omamagoto.Kitchen
         [SerializeField] float followSeconds = 0.06f;
         [Tooltip("これだけ items が届かなければ、全部かくす（秒）")]
         [SerializeField] float hideAfterSeconds = 1.0f;
+        [Tooltip("コンロのカメラが、これだけ続けて本物のフライパンを見なければ、Unity のフライパンをかくす（秒。一瞬見失っただけで消えないように）。" +
+            "12-15：0.5 秒だと、手がフライパンの上にあるあいだ（1 秒くらい）に消えて、中のにんじんが落ちてはじかれたので 3 秒に")]
+        [SerializeField] float panMissSeconds = 3f;
+        [Tooltip("本物のカメラの一覧から一瞬消えても、これだけは前の場所に残す（秒。12-15：にんじんが 0.1〜1 秒消えるたびに、出し直してカクカクした）")]
+        [SerializeField] float keepMissingSeconds = 0.5f;
+
+        /// <summary>items の item で、本物のフライパン（12-15。コンロのカメラが送る。野菜としては出さない）</summary>
+        public const string PanItem = "pan";
+        /// <summary>本物のカメラの items はサーバーを通るので、device が "server"（マウスのテストは "mouse"）</summary>
+        const string CameraDevice = "server";
+        float cameraStoveAt = -999;  // コンロのカメラの items が最後に届いた時刻
+        float cameraPanAt = -999;    // コンロのカメラが最後に本物のフライパンを見た時刻
+
+        /// <summary>
+        /// コンロのカメラ（サーバーを通った items）が今動いているか（12-15）。動いていれば、コンロの上の物はこのカメラが出すので、
+        /// まな板からフライパンへ飛ばす演出（BoardVegetableView）はしない（同じ野菜が 2 つ出たので）
+        /// </summary>
+        public bool CameraWatchingStove => Time.time - cameraStoveAt <= hideAfterSeconds;
 
         // 物の種類ごとに、作った形を取っておいて使い回す
         readonly Dictionary<string, List<Transform>> shown = new Dictionary<string, List<Transform>>();
         readonly Dictionary<Transform, Vector3> targets = new Dictionary<Transform, Vector3>();
         readonly List<Transform> modelShapes = new List<Transform>(); // 3D モデルで出した物（modelScale をかける）
         readonly Dictionary<Transform, float> footprints = new Dictionary<Transform, float>(); // 上から見た半径（m。大きさ 1 のとき）
+        readonly Dictionary<Transform, float> thinFootprints = new Dictionary<Transform, float>(); // 上から見た細いほうの半径（m。大きさ 1 のとき）
         readonly Dictionary<Transform, float> fallSpeeds = new Dictionary<Transform, float>(); // 落ちている速さ（m/秒）
         const float Gravity = 9.8f;
-        float lastItemsTime = -999;
+        // 所（zone）ごとの、届いた物（種類と位置）と、届いた時刻（12-15。コンロと電子レンジの前を別のカメラが送る）
+        readonly Dictionary<string, List<SeenPlace>> zoneItems = new Dictionary<string, List<SeenPlace>>();
+        // 届いた向き（Unity の Y 回転。度）。向きが届いた物だけ（12-15。にんじん など）。届かない物は、今の向きのまま
+        readonly Dictionary<Transform, float> yaws = new Dictionary<Transform, float>();
+
+        /// <summary>届いた物 1 つ：種類・Unity の位置・Unity の Y 回転（度。わからなければ null）・本物のカメラから届いたか</summary>
+        struct SeenPlace
+        {
+            public string Kind;
+            public Vector3 Position;
+            public float? Yaw;
+            public bool FromCamera;
+        }
+        // 本物のカメラから届いた物か（12-15）。カメラの物は、いつもカメラの位置・向きを優先する
+        // （フライパンの中でも物理にしない・フライパンとぶつからない）。マウスのテストの物は、今までどおり物理で転がる
+        readonly Dictionary<Transform, bool> fromCamera = new Dictionary<Transform, bool>();
+        readonly Dictionary<Transform, float> lastSeenTimes = new Dictionary<Transform, float>(); // 一覧に最後にあった時刻
+        readonly Dictionary<string, float> zoneTimes = new Dictionary<string, float>();
 
         // フライパンといっしょに動く（2026-12-07）
         PanView pan;
@@ -107,14 +146,24 @@ namespace Omamagoto.Kitchen
         {
             router.OnItems -= HandleItems;
             router.OnReset -= HandleReset;
-            if (pan != null) pan.Shaken -= HandleShaken;
+            if (pan != null)
+            {
+                pan.Shaken -= HandleShaken;
+                pan.SetPresent(true);
+            }
+            KitchenLayout.PanPresent = true; // 次に動かすときは、フライパンがある状態から（テストどうしで残らないように）
+            cameraStoveAt = cameraPanAt = -999;
+            followingPan = false;
+            panSeen = null;
+            panCandidateCount = 0;
             panSearched = false;
         }
 
         /// <summary>フライパンを、はじめて使うときにさがす（ないシーンでは、物理にしない）</summary>
         void FindPan()
         {
-            if (panSearched) return;
+            // 見つかるまでは、さがし直す（12-15。あとからフライパンが出てくる場合。見つからないあいだは物理にしない）
+            if (panSearched && pan != null) return;
             panSearched = true;
             pan = FindAnyObjectByType<PanView>();
             if (pan != null) pan.Shaken += HandleShaken;
@@ -135,46 +184,121 @@ namespace Omamagoto.Kitchen
 
         void HandleItems(ScreenEvent e)
         {
-            if (e.Zone != Zone) return;
-            lastItemsTime = Time.time;
+            if (e.Zone != Zone && e.Zone != MicrowaveFrontZone) return;
 
-            // 種類ごとに、届いた位置を集める
-            var positions = new Dictionary<string, List<Vector3>>();
+            // 本物のフライパンがあるか（コンロのカメラだけが決める。マウスのテストでは、いつもある）。
+            // 置く高さ（フライパンの底か五徳の上か）が変わるので、位置を計算する前に決める
+            SeenItem realPan = null;
+            if (e.Zone == Zone && e.Device == CameraDevice)
+            {
+                cameraStoveAt = Time.time;
+                foreach (var item in e.Items ?? new SeenItem[0])
+                {
+                    if (item.Item != PanItem) continue;
+                    cameraPanAt = Time.time;
+                    realPan = item;
+                }
+            }
+            UpdatePanPresence();
+            if (realPan != null) FollowRealPan(realPan);
+
+            bool cameraEvent = e.Device == CameraDevice;
+            var items = new List<SeenPlace>();
             foreach (var item in e.Items ?? new SeenItem[0])
             {
-                if (string.IsNullOrEmpty(item.Item)) continue;
-                if (!positions.ContainsKey(item.Item)) positions[item.Item] = new List<Vector3>();
-                // コンロの範囲の外（台の上のほかの所）も受けつける（12-07。前はコンロの範囲に押しこめていた）
-                Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
-                positions[item.Item].Add(KitchenLayout.StoveAreaToWorld(uv.x, uv.y));
+                if (string.IsNullOrEmpty(item.Item) || item.Item == PanItem) continue;
+                Vector3 world;
+                if (e.Zone == MicrowaveFrontZone)
+                {
+                    world = KitchenLayout.MicrowaveFrontToWorld(item.X, item.Y);
+                }
+                else
+                {
+                    // コンロの範囲の外（台の上のほかの所）も受けつける（12-07。前はコンロの範囲に押しこめていた）
+                    Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
+                    world = KitchenLayout.StoveAreaToWorld(uv.x, uv.y);
+                }
+                // 向き：カメラの角度は左回り、Unity の Y 回転は右回り（BoardVegetableView と同じ。0 で長い物の頭（にんじんの葉っぱ）が +x）
+                items.Add(new SeenPlace
+                {
+                    Kind = item.Item,
+                    Position = world,
+                    Yaw = item.Rotation.HasValue ? -item.Rotation.Value : (float?)null,
+                    FromCamera = cameraEvent,
+                });
             }
+            zoneItems[e.Zone] = items;
+            zoneTimes[e.Zone] = Time.time;
+            PlaceAll();
+        }
 
-            foreach (var kind in shown.Keys) if (!positions.ContainsKey(kind)) positions[kind] = new List<Vector3>();
+        /// <summary>全部の所（zone）の物を合わせて、種類ごとに出す</summary>
+        void PlaceAll()
+        {
+            var positions = new Dictionary<string, List<SeenPlace>>();
+            foreach (var list in zoneItems.Values)
+            {
+                foreach (var seen in list)
+                {
+                    if (!positions.ContainsKey(seen.Kind)) positions[seen.Kind] = new List<SeenPlace>();
+                    positions[seen.Kind].Add(seen);
+                }
+            }
+            foreach (var kind in shown.Keys) if (!positions.ContainsKey(kind)) positions[kind] = new List<SeenPlace>();
             foreach (var pair in positions) Place(pair.Key, pair.Value);
         }
 
+        /// <summary>しばらく届いていない所の物を消す。どこも届いていなければ true</summary>
+        bool DropStaleZones()
+        {
+            List<string> stale = null;
+            foreach (var pair in zoneTimes)
+            {
+                if (Time.time - pair.Value > hideAfterSeconds) (stale ??= new List<string>()).Add(pair.Key);
+            }
+            if (stale != null)
+            {
+                foreach (var zone in stale)
+                {
+                    zoneTimes.Remove(zone);
+                    zoneItems.Remove(zone);
+                }
+                if (zoneTimes.Count > 0) PlaceAll();
+            }
+            return zoneTimes.Count == 0;
+        }
+
         /// <summary>ある種類の物を、届いた位置の数だけ出す。前に出ていた物は、いちばん近い位置へ動かす（入れかわって飛ばないように）</summary>
-        void Place(string kind, List<Vector3> positions)
+        void Place(string kind, List<SeenPlace> places)
         {
             if (!shown.TryGetValue(kind, out var list))
             {
                 list = new List<Transform>();
                 shown[kind] = list;
             }
-            while (list.Count < positions.Count) list.Add(CreateShape(kind));
+            while (list.Count < places.Count) list.Add(CreateShape(kind));
 
-            var remaining = new List<Vector3>(positions);
+            var remaining = new List<SeenPlace>(places);
+            var remainingPositions = new List<Vector3>();
+            foreach (var seen in places) remainingPositions.Add(seen.Position);
             foreach (var shape in list)
             {
                 if (remaining.Count == 0)
                 {
-                    shape.gameObject.SetActive(false);
+                    // 本物のカメラの物は、一瞬見えなくなっても（手でかくれた・見のがした）、少しのあいだ前の場所に残す（12-15）
+                    bool justSeen = shape.gameObject.activeSelf && fromCamera.TryGetValue(shape, out bool camera) && camera
+                        && lastSeenTimes.TryGetValue(shape, out float seenAt) && Time.time - seenAt < keepMissingSeconds;
+                    if (!justSeen) shape.gameObject.SetActive(false);
                     continue;
                 }
-                int nearest = NearestIndex(remaining, shape.gameObject.activeSelf ? shape.position : remaining[0]);
-                Vector3 target = FitAroundPan(remaining[nearest], RadiusOf(shape));
-                rawTargets[shape] = remaining[nearest];
+                int nearest = NearestIndex(remainingPositions, shape.gameObject.activeSelf ? shape.position : remainingPositions[0]);
+                Vector3 target = FitAroundPan(remaining[nearest].Position, RadiusOf(shape), ThinRadiusOf(shape));
+                rawTargets[shape] = remaining[nearest].Position;
+                fromCamera[shape] = remaining[nearest].FromCamera;
+                lastSeenTimes[shape] = Time.time;
+                if (remaining[nearest].Yaw.HasValue) yaws[shape] = remaining[nearest].Yaw.Value; // 届かなければ、今の向きのまま
                 remaining.RemoveAt(nearest);
+                remainingPositions.RemoveAt(nearest);
                 if (!shape.gameObject.activeSelf) shape.position = target; // 新しく出た物は、その場に出す
                 shape.gameObject.SetActive(true);
                 targets[shape] = target;
@@ -193,6 +317,8 @@ namespace Omamagoto.Kitchen
 
         void HandleReset(ScreenEvent e)
         {
+            zoneItems.Clear();
+            zoneTimes.Clear();
             HideAll();
             foreach (var list in shown.Values)
                 foreach (var shape in list)
@@ -214,9 +340,69 @@ namespace Omamagoto.Kitchen
             }
         }
 
+        /// <summary>
+        /// Unity のフライパンを、本物にそろえて出す・かくす（12-15）。コンロのカメラが動いていて、
+        /// しばらく本物のフライパンを見ていなければかくす。カメラが動いていない（マウスのテスト・カメラなし）ときは出す
+        /// </summary>
+        /// <summary>見まちがいかもしれない、フライパンの飛び（m）。今の場所からこれより遠い所は、続けて見えるまで使わない</summary>
+        const float PanJumpMeters = 0.04f;
+        /// <summary>遠い所に、これだけ続けて（同じあたりに）見えたら、本当に動かしたとする</summary>
+        const int PanJumpTimes = 2; // 12-15：3 回だと「反応がすごい遅い」
+        Vector3? panSeen;          // 使っている、本物のフライパンの場所（底の真ん中の横の位置）
+        Vector3 panCandidate;      // 遠くに見えた場所（見まちがいか、本当に動かしたか、まだわからない）
+        int panCandidateCount;
+        bool followingPan;         // カメラに合わせてフライパンを動かしているか
+
+        /// <summary>
+        /// コンロのカメラが見た本物のフライパンの場所へ、Unity のフライパンを動かす（12-15 ユーザー「フライパンもカメラが見た位置に合わせて動くように」）。
+        /// フライパンは色と形でさがしているので、ときどきほかの黒い所とまちがえる（コンロの右はし など）。
+        /// 今の場所から 4 cm より遠い所は、同じあたりに 3 回続けて見えたときだけ使う（まちがいは、たいてい 1 回ずつちがう所に出る）
+        /// </summary>
+        void FollowRealPan(SeenItem item)
+        {
+            Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
+            Vector3 seen = KitchenLayout.ToWorld(KitchenLayout.StoveX + uv.x * KitchenLayout.StoveWidth,
+                uv.y * (KitchenLayout.StoveY + KitchenLayout.StoveDepth), 0);
+            if (panSeen.HasValue && FlatDistance(seen, panSeen.Value) > PanJumpMeters)
+            {
+                if (panCandidateCount > 0 && FlatDistance(seen, panCandidate) <= PanJumpMeters) panCandidateCount++;
+                else
+                {
+                    panCandidate = seen;
+                    panCandidateCount = 1;
+                }
+                if (panCandidateCount < PanJumpTimes) return; // まだ見まちがいかもしれない
+            }
+            panCandidateCount = 0;
+            panSeen = seen;
+            FindPan();
+            if (pan == null) return;
+            pan.FollowCamera(seen);
+            followingPan = true;
+        }
+
+        static float FlatDistance(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
+
+        void UpdatePanPresence()
+        {
+            bool present = !CameraWatchingStove || Time.time - cameraPanAt <= panMissSeconds;
+            FindPan();
+            if (followingPan && !CameraWatchingStove)
+            {
+                // カメラが止まった：フライパンは五徳の上（いつもの場所）へもどす
+                followingPan = false;
+                panSeen = null;
+                panCandidateCount = 0;
+                if (pan != null) pan.StopFollowingCamera();
+            }
+            if (pan != null) pan.SetPresent(present);
+            else KitchenLayout.PanPresent = present;
+        }
+
         void Update()
         {
-            if (Time.time - lastItemsTime > hideAfterSeconds)
+            UpdatePanPresence();
+            if (DropStaleZones())
             {
                 HideAll();
                 return;
@@ -235,9 +421,11 @@ namespace Omamagoto.Kitchen
                 {
                     ignoringPan.Remove(shape); // かくすと、ぶつからない設定は消える（Unity のきまり）
                     StopPhysics(shape);
+                    if (pan != null && shape.TryGetComponent(out CookablePiece gone)) pan.Forget(gone); // カメラの物は物理なしで焼いていた
                     if (shape.TryGetComponent(out CookablePiece raw) && raw.Doneness > 0) raw.Uncook(); // 次に出すときは生
                     if (uprights.TryGetValue(shape, out Quaternion upright)) shape.rotation = upright; // 次に出すときは立った向き
                     lifts.Remove(shape);
+                    yaws.Remove(shape); // 次に出すときは、届いた向きから
                     continue;
                 }
                 if (!uprights.ContainsKey(shape)) uprights[shape] = shape.rotation;
@@ -246,7 +434,12 @@ namespace Omamagoto.Kitchen
                 if (pan != null && shape.TryGetComponent(out CookablePiece served) && Contains(pan.OnPlate, served)) continue;
                 Vector3 target = pair.Value;
                 bool inPan = pan != null && IsInPan(target);
-                if (physicsAnchors.TryGetValue(shape, out Vector3 anchor))
+                bool camera = fromCamera.TryGetValue(shape, out bool seenByCamera) && seenByCamera;
+                if (camera)
+                {
+                    if (physicsAnchors.ContainsKey(shape)) StopPhysics(shape); // カメラの物は物理にしない（前にマウスで物理になっていたら、やめる）
+                }
+                else if (physicsAnchors.TryGetValue(shape, out Vector3 anchor))
                 {
                     // 物理で動いている。届いた位置が動いた（つかんで動かした・カメラが動いたのを見た）ら、物理をやめる
                     var moved = new Vector2(target.x - anchor.x, target.z - anchor.z);
@@ -258,12 +451,25 @@ namespace Omamagoto.Kitchen
                     StopPhysics(shape);
                 }
                 if (!restRotations.ContainsKey(shape)) restRotations[shape] = shape.rotation;
-                IgnorePanCollision(shape, inPan); // ふちを越えて落ちるあいだは、フライパンとぶつからない
+                // ふちを越えて落ちるあいだは、フライパンとぶつからない。カメラの物は、いつもぶつからない
+                // （12-15：フライパンの当たり判定に押されて、はじかれたり傾いたりした。位置はカメラが決める）
+                IgnorePanCollision(shape, inPan || camera);
                 // 横になっている物は、形のいちばん下が、下の物の上にのる高さにする（12-07）
                 lifts.TryGetValue(shape, out float lift);
                 Vector3 placed = target + Vector3.up * lift;
                 Follow(shape, placed);
-                // フライパンの中に落ちて止まったら、物理で動かす
+                TurnToSeenYaw(shape);
+                if (camera)
+                {
+                    // カメラの物は、物理にしないまま焼ける（フライパンの中なら、焼ける物に入れる）
+                    if (pan != null && shape.TryGetComponent(out CookablePiece cooking))
+                    {
+                        if (inPan) pan.Adopt(cooking);
+                        else pan.Forget(cooking);
+                    }
+                    continue;
+                }
+                // フライパンの中に落ちて止まったら、物理で動かす（マウスのテストの物だけ）
                 fallSpeeds.TryGetValue(shape, out float falling);
                 if (inPan && pan.IsResting && falling == 0 && Vector3.Distance(shape.position, placed) < 0.003f) StartPhysics(shape, target);
             }
@@ -421,6 +627,20 @@ namespace Omamagoto.Kitchen
         /// 目標の位置へ動かす。横（前後左右）はなめらかに追いかける。
         /// 高さは、下の面が低くなったら重力で落ちる（フライパンに入ったときなど）。高くなったら、すぐ上にのる
         /// </summary>
+        /// <summary>
+        /// 届いた向き（カメラが見た、上から見た向き）へ、なめらかに回す（12-15）。向きが届いていない物は、今の向きのまま。
+        /// 物理で動いている物（フライパンの中で止まった物）は、ここを通らない（転がった向きのまま）
+        /// </summary>
+        void TurnToSeenYaw(Transform shape)
+        {
+            if (!yaws.TryGetValue(shape, out float yaw)) return;
+            lifts.Remove(shape); // 立った向き（底の真ん中が原点）にもどすので、転がったときの持ち上げはいらない
+            Quaternion upright = uprights.TryGetValue(shape, out Quaternion u) ? u : Quaternion.identity;
+            Quaternion goal = Quaternion.Euler(0, yaw, 0) * upright;
+            float k = 1 - Mathf.Exp(-Time.deltaTime / Mathf.Max(followSeconds * 2, 1e-3f));
+            shape.rotation = Quaternion.Slerp(shape.rotation, goal, k);
+        }
+
         void Follow(Transform shape, Vector3 target)
         {
             float k = 1 - Mathf.Exp(-Time.deltaTime / (followSeconds / 3));
@@ -467,15 +687,22 @@ namespace Omamagoto.Kitchen
         /// - 真ん中がフライパンの上（半径 90 mm の中）→ 物の大きさを考えて、ふちの内側に収まるまで、真ん中へ寄せる（底にのる）
         /// - フライパンのすぐ外（物の半径の分まで）→ フライパンにくっつく所まで、外へ出す
         /// </summary>
-        public static Vector3 FitAroundPan(Vector3 world, float radius)
+        /// <param name="radius">上から見た半径（m。長いほうの半分）。フライパンのすぐ外で、くっつく所まで外へ出すのに使う</param>
+        /// <param name="insideRadius">
+        /// フライパンの中で寄せるときの半径（m）。0 より小さければ radius。12-15：にんじんのような細長い物を長いほうで寄せると、
+        /// まん中から 3〜4 cm しか動けず、本物でふちへ動かしても Unity ではまん中に残ったので、細いほう（太さの半分）を渡す
+        /// </param>
+        public static Vector3 FitAroundPan(Vector3 world, float radius, float insideRadius = -1)
         {
+            if (!KitchenLayout.PanPresent) return world; // フライパンがない（12-15）：よけない。高さは StoveSurfaceZ が五徳の上にする
+            if (insideRadius < 0) insideRadius = radius;
             Vector3 center = KitchenLayout.PanBottomCenter;
             var offset = new Vector2(world.x - center.x, world.z - center.z);
             float distance = offset.magnitude;
             float panOuter = KitchenLayout.PanRadius / 1000f;
 
             float fitted;
-            if (distance < panOuter) fitted = Mathf.Min(distance, Mathf.Max(0, PanUsableRadiusMm / 1000f - radius));
+            if (distance < panOuter) fitted = Mathf.Min(distance, Mathf.Max(0, PanUsableRadiusMm / 1000f - insideRadius));
             else if (distance < panOuter + radius) fitted = panOuter + radius;
             else return world;
 
@@ -491,6 +718,12 @@ namespace Omamagoto.Kitchen
             return footprints.TryGetValue(shape, out float radius) ? radius * shape.localScale.x : 0;
         }
 
+        /// <summary>物の、上から見た細いほうの半径（m。にんじんなら太さの半分）。今の大きさの倍率をかける（12-15）</summary>
+        float ThinRadiusOf(Transform shape)
+        {
+            return thinFootprints.TryGetValue(shape, out float radius) ? radius * shape.localScale.x : RadiusOf(shape);
+        }
+
         /// <summary>形を作ったときに、上から見た半径（大きさ 1 のとき）を測っておく</summary>
         void MeasureFootprint(Transform root)
         {
@@ -500,6 +733,7 @@ namespace Omamagoto.Kitchen
             foreach (var r in renderers) bounds.Encapsulate(r.bounds);
             float scale = Mathf.Max(root.localScale.x, 1e-5f);
             footprints[root] = Mathf.Max(bounds.size.x, bounds.size.z) / 2 / scale;
+            thinFootprints[root] = Mathf.Min(bounds.size.x, bounds.size.z) / 2 / scale;
         }
 
         static float PanRimY => KitchenLayout.ToWorld(0, 0, KitchenLayout.PanRimZ).y;
@@ -507,6 +741,7 @@ namespace Omamagoto.Kitchen
         /// <summary>その位置が、フライパンのふちの内側か（上から見て）</summary>
         static bool IsInPan(Vector3 world)
         {
+            if (!KitchenLayout.PanPresent) return false; // フライパンがない（12-15）
             Vector3 center = KitchenLayout.PanBottomCenter;
             float distance = new Vector2(world.x - center.x, world.z - center.z).magnitude;
             return distance < KitchenLayout.PanInnerRadius / 1000f;

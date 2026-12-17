@@ -25,13 +25,15 @@ namespace Omamagoto.Kitchen
 
         // ---- まな板（おもちゃ。真ん中の手前。電子レンジとコンロの間 240〜640 mm の真ん中に置く） ----
         // 2026-11-30：大きすぎたので 300 × 220 → 240 × 160 にした（仮。本物のおもちゃの大きさがわかったら直す）
-        public const float BoardX = 320, BoardY = 20, BoardWidth = 240, BoardDepth = 160, BoardThickness = 20;
+        // 2026-12-15：センターのカメラの位置合わせ（台の 4 すみ＋まな板の 4 すみ）から、本物の場所と大きさを計算して合わせた（ユーザーと決めた）。
+        // camera/config/table_layout.json の「まな板」と同じ数字。電子レンジの横幅 240 mm が正しいとしたときの値（あとで A4 の紙で確かめる）
+        public const float BoardX = 340, BoardY = 69, BoardWidth = 249, BoardDepth = 175, BoardThickness = 20;
 
         // ---- 皿を置く所（電子レンジの手前） ----
         public const float PlateX = 40, PlateY = 5, PlateWidth = 160, PlateDepth = 160;
 
-        // ---- コンロ（右はしの 260 mm に置く、1 口。横 230・奥行き 300） ----
-        public const float StoveX = 655, StoveY = 20, StoveWidth = 230, StoveDepth = 300;
+        // ---- コンロ（1 口。12-15 にセンターのカメラで測った本物のコンロの真ん中（775, 128 mm）にバーナーが来るように置く。横 230・奥行き 240） ----
+        public const float StoveX = 660, StoveY = 8, StoveWidth = 230, StoveDepth = 240;
         public const float BurnerX = StoveWidth / 2; // コンロの左端 → バーナーの中心（1 口なので真ん中）
         public const float BurnerRadius = 60;
         public const float PanRadius = 90;   // フライパン（おもちゃ）の半径
@@ -42,7 +44,8 @@ namespace Omamagoto.Kitchen
         public const float MicrowaveX = 0, MicrowaveY = 170, MicrowaveWidth = 240, MicrowaveDepth = 170, MicrowaveHeight = 230;
 
         // ---- 調味料の置き場（まな板の奥） ----
-        public const float SpiceX = 350, SpiceY = 230, SpiceWidth = 180, SpiceDepth = 110, SpiceHeight = 130;
+        // 12-15：まな板が奥へ広がった（奥のふち 244 mm）ので、重ならないよう 250 mm から奥にした（前は 230 から 110 mm）
+        public const float SpiceX = 350, SpiceY = 250, SpiceWidth = 180, SpiceDepth = 90, SpiceHeight = 130;
 
         /// <summary>
         /// まな板の座標の向き。true なら、カメラの y = 0 がまな板の手前の縁。
@@ -84,8 +87,17 @@ namespace Omamagoto.Kitchen
         /// <summary>バーナーの真ん中（天板の上面）</summary>
         public static Vector3 BurnerCenter => ToWorld(StoveX + BurnerX, StoveY + StoveDepth / 2, StoveTopZ);
 
-        /// <summary>フライパンの底の真ん中（バーナーの五徳の上）</summary>
-        public static Vector3 PanBottomCenter => BurnerCenter + Vector3.up * (TrivetTopZ - StoveTopZ) / 1000f;
+        /// <summary>フライパンのいつもの場所の、底の真ん中（バーナーの五徳の上）</summary>
+        public static Vector3 PanRestBottomCenter => BurnerCenter + Vector3.up * (TrivetTopZ - StoveTopZ) / 1000f;
+
+        /// <summary>
+        /// フライパンが、いつもの場所（五徳の上）からどれだけずれているか（m）。コンロのカメラが見た本物のフライパンに合わせて
+        /// 動かしているとき、PanView が毎回入れる（12-15）。マウスで持っているときなどは 0（前のとおり、いつもの場所で考える）
+        /// </summary>
+        public static Vector3 PanOffset;
+
+        /// <summary>今のフライパンの底の真ん中（ふだんは五徳の上。カメラで動かしたら、その場所）</summary>
+        public static Vector3 PanBottomCenter => PanRestBottomCenter + PanOffset;
 
         /// <summary>
         /// コンロのあたりの位置 → Unity の位置。カメラで見た物（items の zone: "stove"）を置くのに使う。
@@ -99,17 +111,31 @@ namespace Omamagoto.Kitchen
             return ToWorld(x, y, StoveSurfaceZ(x, y));
         }
 
+        /// <summary>
+        /// 電子レンジの前の空いている所の位置 → Unity の位置（2026-12-15）。電子レンジのカメラ（door_watch.py）が見た物（items の zone: "microwave_front"）を置くのに使う。
+        /// センターのカメラには、ここが写らない。u：電子レンジの左はし 0 → 右はし 1。v：台のいちばん手前 0 → 電子レンジの手前の面 1。
+        /// 範囲の外もそのまま置く。高さは、そこに物を置いたときにのる面（StoveSurfaceZ。皿の上など）
+        /// </summary>
+        public static Vector3 MicrowaveFrontToWorld(float u, float v)
+        {
+            float x = MicrowaveX + u * MicrowaveWidth, y = v * MicrowaveY;
+            return ToWorld(x, y, StoveSurfaceZ(x, y));
+        }
+
         /// <summary>フライパンの中の底の高さ（mm）。五徳の上にのったフライパンの、底の板の厚さの分だけ上（frying_pan.glb を直径 180 mm に縮めた形）</summary>
-        public const float PanFloorZ = TrivetTopZ + 3.5f;
+        public static float PanFloorZ => TrivetTopZ + 3.5f + PanOffset.y * 1000; // カメラで動かしたら、その高さ（12-15）
 
         /// <summary>フライパンのふちの上の高さ（mm）</summary>
-        public const float PanRimZ = TrivetTopZ + 35;
+        public static float PanRimZ => TrivetTopZ + 35 + PanOffset.y * 1000;
 
         /// <summary>フライパンの中（ふちの内側）とみなす半径（mm）</summary>
         public const float PanInnerRadius = PanRadius - 10;
 
-        /// <summary>フライパンの真ん中（現実の位置 mm。バーナーの上）</summary>
-        public static Vector2 PanCenterMm => new Vector2(StoveX + BurnerX, StoveY + StoveDepth / 2);
+        /// <summary>フライパンのいつもの場所の真ん中（現実の位置 mm。バーナーの上）</summary>
+        public static Vector2 PanRestCenterMm => new Vector2(StoveX + BurnerX, StoveY + StoveDepth / 2);
+
+        /// <summary>今のフライパンの真ん中（現実の位置 mm。カメラで動かしたら、その場所。12-15）</summary>
+        public static Vector2 PanCenterMm => PanRestCenterMm + new Vector2(PanOffset.x, PanOffset.z) * 1000;
 
         /// <summary>
         /// コンロのあたりで、物を置いたときにのる面の高さ（mm）。x・y は現実の位置（mm）。
@@ -117,7 +143,11 @@ namespace Omamagoto.Kitchen
         /// </summary>
         public static float StoveSurfaceZ(float x, float y)
         {
-            if (Distance(x, y, PanCenterMm.x, PanCenterMm.y) < PanInnerRadius) return PanFloorZ;  // ふちの内側
+            float fromPan = Distance(x, y, PanCenterMm.x, PanCenterMm.y);
+            if (PanPresent && fromPan < PanInnerRadius) return PanFloorZ;  // ふちの内側
+            // フライパンがない・五徳からどかした（12-15）：五徳の上
+            bool trivetOpen = !PanPresent || PanOffset.sqrMagnitude > 0.005f * 0.005f;
+            if (trivetOpen && Distance(x, y, PanRestCenterMm.x, PanRestCenterMm.y) < TrivetRadiusMm) return TrivetTopZ;
             bool onStove = x >= StoveX && x <= StoveX + StoveWidth && y >= StoveY && y <= StoveY + StoveDepth;
             if (onStove) return StoveTopZ;
             // コンロの外：まな板の上・電子レンジの上（12-07。台のどこへでも置けるようにしたので、めりこまないように）
@@ -148,6 +178,15 @@ namespace Omamagoto.Kitchen
 
         /// <summary>電子レンジの扉が開いているか（MicrowaveDoorView が入れる）。開いていれば、庫内に物を入れられる</summary>
         public static bool MicrowaveDoorOpen;
+
+        /// <summary>
+        /// フライパンが五徳の上にあるか（PanView.SetPresent が入れる。12-15）。コンロのカメラが本物のフライパンを見ていないときは false。
+        /// false のときは、フライパンの所に置いた物は五徳の上にのる
+        /// </summary>
+        public static bool PanPresent = true;
+
+        /// <summary>五徳の上で、物がのる範囲の半径（mm。五徳の輪の外側。PanPlacement と同じ）</summary>
+        public const float TrivetRadiusMm = 92;
 
         /// <summary>コンロのあたりの位置 u・v で、台の上におさまる範囲（u：台の左はし〜右はし、v：台の手前〜奥）</summary>
         public static Vector2 ClampToTable(float u, float v)

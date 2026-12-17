@@ -70,7 +70,7 @@ namespace Omamagoto.Editor
         {
             var pan = new GameObject("Pan").transform;
             pan.SetParent(parent, false);
-            pan.position = KitchenLayout.PanBottomCenter;
+            pan.position = KitchenLayout.PanRestBottomCenter;
 
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PanModelPath);
             if (prefab == null)

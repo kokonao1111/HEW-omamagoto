@@ -14,6 +14,12 @@
      SLOW_CUT_SECONDS 秒以内にまな板の近く（TOUCH）まで下りたら、速さに関係なく「切った」として swing を送る。
      下に野菜がないのに包丁をまな板に置いただけでは数えない
   5. 包丁・野菜は、まな板の線の左右の範囲（少し広げた所）の中だけを見る（奥の教室の物などを見ない）
+  6. 画面には、見つけた野菜・包丁を全部（範囲の外も、まな板の線を決める前も）名前つきの枠で出し、
+     手（MediaPipe。main.py と同じ HandDetector）も水色の枠で出す（2026-12-15）。
+     フライパンは出さない（pan_detect は上から見た黒い丸を探す作りで、真横からの細長い形は見つからなかった）。
+     サーバーへ送る物は swing だけ
+  7. 奥行き（2026-12-15。SideDepth）：同じ物を、一番右（カメラのすぐ前）と電子レンジの側面に置いて n・f で覚えると、
+     見つけた物ごとに、台の左右のどこにあるか（一番右 0%〜電子レンジの側面 100%・mm の目安）を枠の横に出す。画面に出すだけ
 このカメラを使うときは、上から見るカメラ（main.py）の振り下ろしは止める（main.py --no-swing。2 回数えないように）。
 tools/start_cameras.ps1 -Side 4（Mac は start_cameras.sh --side 4）で、両方そうなる。
 
@@ -21,6 +27,8 @@ tools/start_cameras.ps1 -Side 4（Mac は start_cameras.sh --side 4）で、両�
   .venv\\Scripts\\python camera\\side_watch.py --camera 4 --server ws://localhost:9000/camera
 キー:
   c : まな板の上面の線を決める（左のはし → 右のはし の 2 点をクリック）
+  n : 奥行き：物を一番右（カメラのすぐ前）に置いて押す（1 秒動かさない）
+  f : 奥行き：同じ物を電子レンジの側面に置いて押す
   q : 終わる
 """
 import argparse
@@ -35,6 +43,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camera_source import open_or_exit, source_name  # noqa: E402
+from detect import HandDetector  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from sender import Sender  # noqa: E402
 import util  # noqa: E402
@@ -52,6 +61,80 @@ COOLDOWN = 0.5       # 1 回見つけたら、この秒数は次を見つけな�
 SLOW_CUT_SECONDS = 5.0  # ゆっくり切るとき、刃が野菜の上にあってから、まな板に着くまでの長さの上限
 SIDE_MARGIN = 0.15   # まな板の線の左右を、線の長さのこの割合だけ広げた所までを見る
 CLICK_NAMES = ["まな板の上面の 左のはし", "まな板の上面の 右のはし"]
+# 奥行き（SideDepth）：n・f で覚える 2 か所の、台の左はしからの mm の目安。枠のいちばん下は、物のいちばんカメラ側（右はし）なので、
+# 台の右はし 900 mm・電子レンジの側面 240 mm に、物の横幅のぶん（60 mm くらい）を足し引きした
+NEAR_MM = 880
+FAR_MM = 300
+DEPTH_SECONDS = 1.0  # n・f を押してから、この秒数のあいだの枠の真ん中の値を覚える（ゆれをならす）
+DEPTH_NAMES = {"near": "一番右（カメラのすぐ前）", "far": "電子レンジの側面"}
+
+
+def save_config(path, key, value):
+    """side_cam<名前>.json の 1 つの項目だけを書きかえる（まな板の線と奥行きを、別々に決めても消し合わない）"""
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    data[key] = value
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+class SideDepth:
+    """
+    真横のカメラで、物が台の左右（料理する人から見て）のどこにあるかを出す（2026-12-15）。
+    カメラは台の右はし（コンロ側）から電子レンジのほうを見ているので、近い（右の）物ほど映像の下、
+    電子レンジに近い物ほど映像の上に、小さく写る。
+    同じ物を 2 か所に置いて覚える：near ＝一番右（映像の一番下）、far ＝電子レンジの側面。
+    覚えるのは、枠のいちばん下（台に着いている所）の高さ y と、枠の高さ h（画素）。
+    遠近：台に着いている所の高さは「y − 地平線」が、枠の高さは h が、どちらも距離に反比例する。
+    2 か所の y と h から地平線と距離の比を出し、ほかの物の y から距離を出す（y だけで割り算すると、
+    遠い所が縮んで写るぶん、まん中が大きくずれるため）。h が 2 か所でほとんど同じなど、計算できないときは y の割り算にする
+    """
+
+    def __init__(self, path, near_mm, far_mm):
+        self.path = path
+        self.near_mm, self.far_mm = near_mm, far_mm
+        saved = json.loads(path.read_text(encoding="utf-8")).get("depth", {}) if path.exists() else {}
+        self.near = saved.get("near")  # {"y": 画素, "h": 画素, "mm": 台の左はしからの mm（あれば、--near-mm より優先）}
+        self.far = saved.get("far")
+        # 覚えた所の mm（センターのカメラで読んで、ファイルに書いた値。12-15）があれば、それを使う
+        if self.near and "mm" in self.near:
+            self.near_mm = float(self.near["mm"])
+        if self.far and "mm" in self.far:
+            self.far_mm = float(self.far["mm"])
+
+    def remember(self, which, y, h):
+        setattr(self, which, {"y": float(y), "h": float(h)})  # 置き直したので、前の mm は使わない
+        setattr(self, f"{which}_mm", NEAR_MM if which == "near" else FAR_MM)
+        save_config(self.path, "depth", {"near": self.near, "far": self.far})
+
+    @property
+    def ready(self):
+        return self.near is not None and self.far is not None and self.near["y"] - self.far["y"] > 5
+
+    def horizon(self):
+        """地平線の高さ（画素）。計算できなければ None"""
+        (y1, h1), (y2, h2) = (self.near["y"], self.near["h"]), (self.far["y"], self.far["h"])
+        if h1 <= h2 * 1.05:
+            return None  # 大きさがほとんど変わらない（遠近がわからない）
+        yh = (y1 * h2 - y2 * h1) / (h2 - h1)
+        return yh if yh < y2 - 2 else None  # 地平線は、遠い所より上にあるはず
+
+    def fraction(self, y):
+        """台に着いている所の高さ y（画素）→ 0（一番右）〜 1（電子レンジの側面）。外は少しだけはみ出してよい"""
+        if not self.ready:
+            return None
+        y1, y2 = self.near["y"], self.far["y"]
+        yh = self.horizon()
+        if yh is None:
+            s = (y1 - y) / (y1 - y2)
+        else:
+            r = self.near["h"] / self.far["h"]  # 遠い所は近い所の r 倍の距離
+            d = (y1 - yh) / max(y - yh, 1e-3)    # 近い所の距離を 1 とした距離
+            s = (d - 1) / (r - 1)
+        return float(min(max(s, -0.2), 1.2))
+
+    def to_mm(self, s):
+        """台の左はしからの mm（料理する人から見た横の位置。目安）"""
+        return self.near_mm + s * (self.far_mm - self.near_mm)
 
 
 class BoardLine:
@@ -65,8 +148,7 @@ class BoardLine:
 
     def set(self, points):
         self.points = [list(map(float, p)) for p in points]
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"board_line": self.points}, ensure_ascii=False, indent=2), encoding="utf-8")
+        save_config(self.path, "board_line", self.points)
 
     def tilt(self):
         """線の傾き（度。0 = 横にまっすぐ）"""
@@ -139,15 +221,26 @@ def main():
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--snapshot", default=None, help="このフォルダに 1 秒ごとに窓の画像 side<名前>.jpg を保存する（確認用）")
+    ap.add_argument("--no-hand", action="store_true", help="手を探さない")
+    ap.add_argument("--near-mm", type=float, default=NEAR_MM, help="n で覚えた所（一番右）の、台の左はしからの mm（目安）")
+    ap.add_argument("--far-mm", type=float, default=FAR_MM, help="f で覚えた所（電子レンジの側面）の、台の左はしからの mm（目安）")
     args = ap.parse_args()
+    # Unity を見ているあいだ Windows が省エネで遅くしないように（センターが 1 秒に 7 回まで落ちた。12-15）
+    from win_fast import keep_fast
+    keep_fast()
     util.no_power_throttling()
 
     name = source_name(args.camera)
     cap = open_or_exit(args.camera, args.width, args.height)
     detector = OnnxDetector(args.model, args.conf)
     print("学習モデル:", list(detector.names.values()), detector.device)
+    hands = None if args.no_hand else HandDetector()
+    hand_list = []
+    frame_index = 0
     sender = Sender(args.server, device="side")
     line = BoardLine(name)
+    depth = SideDepth(line.path, args.near_mm, args.far_mm)
+    measuring = {"which": None, "until": 0.0, "samples": [], "message": ""}  # n・f を押したあとの記録
     swing = SideSwing()
     window = f"side camera {name}"
     cv2.namedWindow(window)
@@ -173,6 +266,11 @@ def main():
         h, w = frame.shape[:2]
         now = time.time()
         found = detector(frame)
+        frame_index += 1
+        if hands and frame_index % 2 == 0:
+            # 手は 2 回に 1 回、半分の大きさで見る（main.py と同じ。位置は元の大きさに直す）
+            half = cv2.resize(frame, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            hand_list = [((cx * 2, cy * 2), (x1 * 2, y1 * 2, x2 * 2, y2 * 2)) for (cx, cy), (x1, y1, x2, y2) in hands(half)]
         knives = [d for d in found if d.cls in KNIFE_NAMES]
         vegetables = [d for d in found if d.cls not in KNIFE_NAMES]
         knife = None
@@ -190,6 +288,21 @@ def main():
                                       for v in vegetables)
         else:
             vegetables = []
+        # 奥行きを覚えている途中（n・f）：いちばん自信のある物の、枠のいちばん下と高さを集める
+        if measuring["which"] is not None:
+            if found:
+                best = max(found, key=lambda d: d.conf)
+                measuring["samples"].append((best.y2, best.y2 - best.y1))
+            if now >= measuring["until"]:
+                which = measuring["which"]
+                if len(measuring["samples"]) >= 3:
+                    ys, hs = zip(*measuring["samples"])
+                    depth.remember(which, float(np.median(ys)), float(np.median(hs)))
+                    measuring["message"] = f"{DEPTH_NAMES[which]} を覚えた（下のはし {np.median(ys):.0f}・高さ {np.median(hs):.0f} 画素）"
+                else:
+                    measuring["message"] = f"{DEPTH_NAMES[which]}：物が見つからなかった。置いてから、もう一度押して"
+                print(measuring["message"], flush=True)
+                measuring["which"] = None
         reason = swing.update(height, now, above_vegetable)
         if reason:
             sender.send({"event": "swing", "item": "knife"})
@@ -204,11 +317,25 @@ def main():
             for level, color in ((UP, (0, 255, 0)), (TOUCH, (0, 0, 255))):  # 振り上げ・当たった の高さ
                 off = level * h
                 cv2.line(view, (int(x1), int(y1 - off)), (int(x2), int(y2 - off)), color, 1)
-        for d in knives:
-            color = (255, 0, 255) if d is knife else (128, 128, 128)
-            cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 2)
-        for d in vegetables:
-            cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), (90, 220, 60), 1)
+        # 見つけた物は全部出す（まな板の範囲の外・線を決める前も）。振り下ろしに使う物（範囲の中）は太い枠
+        for d in found:
+            is_knife = d.cls in KNIFE_NAMES
+            used = d is knife or (not is_knife and d in vegetables)
+            color = ((255, 0, 255) if d is knife else (200, 120, 200)) if is_knife else (90, 220, 60)
+            cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 3 if used else 1)
+            s = depth.fraction(d.y2)
+            where = "" if s is None else f"  {s * 100:.0f}% {depth.to_mm(s):.0f}mm"  # 一番右 0% 〜 電子レンジの側面 100%
+            cv2.putText(view, f"{d.cls} {d.conf:.2f}{where}", (int(d.x1), max(14, int(d.y1) - 6)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+        for which, color in (("near", (0, 165, 255)), ("far", (255, 128, 0))):  # 覚えた 2 か所の高さ（点線のかわりに細い線）
+            if getattr(depth, which) is not None:
+                yy = int(getattr(depth, which)["y"])
+                cv2.line(view, (0, yy), (w - 1, yy), color, 1)
+                cv2.putText(view, which, (w - 60, yy - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+        for (cx, cy), (x1, y1, x2, y2) in hand_list:
+            cv2.rectangle(view, (int(x1), int(y1)), (int(x2), int(y2)), (255, 255, 0), 2)
+            cv2.circle(view, (int(cx), int(cy)), 8, (255, 255, 0), -1)
+            cv2.putText(view, "hand", (int(x1), max(14, int(y1) - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
         for x, y in clicks:
             cv2.circle(view, (x, y), 6, (255, 0, 255), -1)
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)
@@ -221,14 +348,25 @@ def main():
             step = "線がななめすぎる：カメラをまな板と同じ高さで真横に置き、横にまっすぐ見える上面を c で引き直す"
         else:
             step = "準備できた：包丁を振り上げて、まな板まで振り下ろしてみて"
+        n_veg = sum(1 for d in found if d.cls not in KNIFE_NAMES)
+        hand_txt = "手: 探さない" if not hands else f"手: {'あり' if hand_list else 'なし'}"
+        if measuring["which"] is not None:
+            depth_txt = f"奥行き：{DEPTH_NAMES[measuring['which']]} を覚えている…（動かさないで）"
+        elif depth.ready:
+            depth_txt = f"奥行き：覚えた（{'遠近あり' if depth.horizon() is not None else '遠近なし＝上下の割り算'}）。枠の横に 一番右 0% 〜 電子レンジの側面 100%・台の左はしからの mm（目安）"
+        else:
+            missing = "・".join(f"{k}：{DEPTH_NAMES[k]}" for k in ("near", "far") if getattr(depth, k) is None)
+            depth_txt = f"奥行き：同じ物を置いて覚える → {missing}"
         lines = [
-            f"1 秒に {fps:.0f} 回   包丁: {'見えている' if knife else '見えない'}   "
+            f"1 秒に {fps:.0f} 回   野菜: {n_veg} 個   {hand_txt}   包丁: {'見えている' if knife else '見えない'}   "
             f"高さ: {'-' if height is None else f'{height:.2f}'}（緑より上→赤より下で swing）   "
             f"{'野菜の上' if above_vegetable else ''}   "
             f"{'サーバー接続' if sender.connected else ('サーバー未接続' if args.server else 'サーバー無し')}",
             step,
+            depth_txt,
+            *([measuring["message"]] if measuring["message"] else []),
             *recent,
-            "c: まな板の線を決める   q: 終わる",
+            "c: まな板の線を決める   n: 一番右を覚える   f: 電子レンジの側面を覚える   q: 終わる",
         ]
         view = draw_text_lines(view, lines, size=16, gap=4)
         cv2.imshow(window, view)
@@ -237,11 +375,24 @@ def main():
             Path(args.snapshot).mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(Path(args.snapshot) / f"side{name}.jpg"), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
         key = cv2.waitKey(1) & 0xFF
+        if key != 255:
+            print(f"キー: {chr(key) if 32 < key < 127 else key}", flush=True)  # キーが窓に届いているか（12-15）
+        # キーが窓に届かないとき（日本語入力がオンなど）のかわり：camera/captures/side<名前>_key.txt に n・f・c などの
+        # 1 文字を書くと、そのキーを押したことにする（読んだら消す。main.py と同じ。12-15）
+        key_file = ROOT / "camera" / "captures" / f"side{name}_key.txt"
+        if key == 255 and key_file.exists():
+            text = key_file.read_text(encoding="utf-8").strip()
+            key_file.unlink()
+            if text:
+                key = ord(text[0])
+                print(f"キー（ファイルから）: {text[0]}", flush=True)
         if key in (ord("q"), 27):
             break
         if key == ord("c"):
             clicks.clear()
             clicking["on"] = True
+        if key in (ord("n"), ord("f")):
+            measuring.update(which="near" if key == ord("n") else "far", until=now + DEPTH_SECONDS, samples=[], message="")
 
     cap.release()
     cv2.destroyAllWindows()

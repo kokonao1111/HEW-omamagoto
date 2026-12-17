@@ -160,7 +160,14 @@ namespace Omamagoto.Kitchen
                 return;
             }
             if (e.Item == null || Find(e.Item) == null) return;
-            if (e.Visible == false) return;
+            if (e.Visible == false)
+            {
+                // センターのカメラに見えなくなった（まな板・空いている所から、コンロのほうなどへ動かした）：少し待って、丸ごとを消す。
+                // 前は残したままで、コンロのカメラが出す同じ野菜と 2 つになった（12-15）。手で一瞬かくれただけなら、待つあいだにまた見える
+                if (e.Item == item) goneAt = Time.time;
+                return;
+            }
+            goneAt = -1;
             bool changed = e.Item != item || wholeRoot.childCount == 0;
             if ((changed || !isCut) && e.X != null && e.Y != null)
             {
@@ -275,10 +282,26 @@ namespace Omamagoto.Kitchen
             return bounds;
         }
 
+        StoveItemsView stoveItems;
+
+        /// <summary>コンロのカメラが今動いているか（12-15。add はたまにしか来ないので、なければ毎回さがす）</summary>
+        bool StoveCameraWatching()
+        {
+            if (stoveItems == null) stoveItems = FindAnyObjectByType<StoveItemsView>();
+            return stoveItems != null && stoveItems.CameraWatchingStove;
+        }
+
         void HandleAdd(ScreenEvent e)
         {
             if (item == null || pan == null) return;
             bool toPlate = e.Zone == "plate";
+            // コンロのカメラが動いていれば、コンロの上の物はそのカメラが本物の場所に出す（StoveItemsView）。
+            // ここでも飛ばすと、同じ野菜が 2 つになった（12-15 ユーザー）ので、まな板の物を消すだけにする
+            if (!toPlate && StoveCameraWatching())
+            {
+                Clear(false);
+                return;
+            }
             var pieces = new List<Transform>();
             if (isCut)
             {
@@ -386,8 +409,34 @@ namespace Omamagoto.Kitchen
         {
             targetPosition = KitchenLayout.BoardCenter;
             targetYaw = 0;
+            goneAt = -1;
             if (item != null) Show(item, clearAll: true);
         }
+
+        // ---------------- 野菜を切る画面（CuttingStageView・2026-12-08）に貸す ----------------
+
+        /// <summary>丸ごと版のモデルがある野菜の名前（models の順）</summary>
+        public List<string> WholeModelItems()
+        {
+            var names = new List<string>();
+            foreach (var entry in models)
+            {
+                if (entry.whole != null && !names.Contains(entry.item)) names.Add(entry.item);
+            }
+            return names;
+        }
+
+        /// <summary>その野菜の丸ごと版のモデル（なければ false）。lieDown は、横に寝かせる長い野菜</summary>
+        public bool TryGetWholeModel(string name, out GameObject whole, out bool lieDown)
+        {
+            var found = Find(name);
+            whole = found?.whole;
+            lieDown = found?.lieDown ?? false;
+            return whole != null;
+        }
+
+        /// <summary>その野菜の切り口の色で、メッシュを切る仕組み（まな板で切るのと同じ）</summary>
+        public ModelSlicer SlicerOf(string name) => SlicerFor(name);
 
         // ---------------- 出す・割る ----------------
 
@@ -944,8 +993,17 @@ namespace Omamagoto.Kitchen
             wholeBox.size = local.size;
         }
 
+        [Tooltip("センターのカメラに見えなくなってから、まな板の丸ごとを消すまでの秒数（12-15。切ったあとのかけらは消さない）")]
+        [SerializeField] float hideAfterGoneSeconds = 0.4f;
+        float goneAt = -1; // 見えなくなった時刻（見えていれば -1）
+
         void Update()
         {
+            if (goneAt >= 0 && Time.time - goneAt >= hideAfterGoneSeconds)
+            {
+                goneAt = -1;
+                RemoveWhole(); // 切ったあとなら何もしない（かけらはその場に残す）
+            }
             UpdateWholeBody();
             if (!isCut)
             {

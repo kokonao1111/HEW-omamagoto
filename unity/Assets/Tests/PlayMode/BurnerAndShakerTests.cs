@@ -169,6 +169,23 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator season1回で1回だけ振る_続けて3回なら3回振る()
+        {
+            // 2026-12-08：デバイスで 1 回振ると、画面で 3 回くらい振って見えた → season 1 回 ＝ 1 回振る
+            sender.Season("salt", 0.5f, 0.5f);
+            yield return Wait.Until(() => salt.IsHome == false, 1, "動き始めない");
+            yield return Wait.Until(() => salt.IsHome, 4, "元の場所に戻らない");
+            Assert.AreEqual(1, salt.StrokeCount, "1 回の season で、1 回だけ振っていない");
+
+            sender.Season("salt", 0.5f, 1f);
+            yield return Wait.Until(() => salt.IsShaking, 2, "振り始めない");
+            sender.Season("salt", 0.5f, 1.5f);
+            sender.Season("salt", 0.5f, 2f);
+            yield return Wait.Until(() => salt.IsHome, 4, "元の場所に戻らない");
+            Assert.AreEqual(4, salt.StrokeCount, "続けて 3 回届いたのに、3 回振っていない");
+        }
+
+        [UnityTest]
         public IEnumerator resetで振っている途中でも元に戻る()
         {
             Vector3 home = salt.transform.position;

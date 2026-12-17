@@ -115,19 +115,19 @@ namespace Omamagoto.Tests
         [Test]
         public void まな板の座標を_現実と同じ位置に直す()
         {
-            // まな板は左手前の角が (320, 20) mm、幅 240 mm・奥行き 160 mm・厚さ 20 mm（2026-11-30）
-            AssertNear(new Vector3(0.320f, 0.020f, 0.020f), KitchenLayout.BoardToWorld(0, 0));
-            AssertNear(new Vector3(0.560f, 0.020f, 0.180f), KitchenLayout.BoardToWorld(1, 1));
-            AssertNear(new Vector3(0.440f, 0.020f, 0.100f), KitchenLayout.BoardCenter);
+            // まな板は左手前の角が (340, 69) mm、幅 249 mm・奥行き 175 mm・厚さ 20 mm（2026-12-15。センターのカメラで本物を測った）
+            AssertNear(new Vector3(0.340f, 0.020f, 0.069f), KitchenLayout.BoardToWorld(0, 0));
+            AssertNear(new Vector3(0.589f, 0.020f, 0.244f), KitchenLayout.BoardToWorld(1, 1));
+            AssertNear(new Vector3(0.4645f, 0.020f, 0.1565f), KitchenLayout.BoardCenter);
         }
 
         [Test]
         public void コンロとフライパンの位置()
         {
-            // バーナー（1 口）はコンロ（655 mm から横 230 mm）の真ん中、奥行きの真ん中（20 + 150 mm）。ガステーブルの天板の上面は 90 mm
-            AssertNear(new Vector3(0.770f, 0.090f, 0.170f), KitchenLayout.BurnerCenter);
+            // バーナー（1 口）はコンロ（660 mm から横 230 mm）の真ん中、奥行きの真ん中（8 + 120 mm）。本物のコンロの真ん中（775, 128 mm）。ガステーブルの天板の上面は 90 mm
+            AssertNear(new Vector3(0.775f, 0.090f, 0.128f), KitchenLayout.BurnerCenter);
             // フライパンは五徳の上（天板 ＋ 34 mm）。左右・奥行きは現実と同じ
-            AssertNear(new Vector3(0.770f, 0.124f, 0.170f), KitchenLayout.PanBottomCenter);
+            AssertNear(new Vector3(0.775f, 0.124f, 0.128f), KitchenLayout.PanBottomCenter);
         }
 
         [Test]

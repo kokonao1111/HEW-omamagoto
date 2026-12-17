@@ -120,6 +120,7 @@ namespace Omamagoto.Kitchen
             float along = Mathf.Lerp(InnerTop - height, InnerBottom + height, (upright + 1) / 2);
             Vector3 point = jar.position + axis * along;
 
+            if (block == null) block = new MaterialPropertyBlock(); // 再生中にコードを読みこみ直したとき（Awake が呼ばれない）
             contentRenderer.GetPropertyBlock(block);
             block.SetVector(FillPointId, point);
             block.SetVector(FillNormalId, surfaceNormal);

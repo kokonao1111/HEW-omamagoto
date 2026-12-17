@@ -5,6 +5,7 @@
 //	go run .                       # config.toml を読み、logs/ にログを書く
 //	go run . 別の設定.toml
 //	go run . --no-ble              # BLE を使わない（デバイスの無い PC で、カメラと画面だけ試す）
+//	go run . --knob-too            # 塩・こしょうのデバイスのつまみ（knob）でも火を変える（デバイス 1 台で両方試すとき）
 package main
 
 import (
@@ -30,12 +31,15 @@ func main() {
 func run() error {
 	configPath := "config.toml"
 	useBLE := true
+	knobToo := false
 	for _, a := range os.Args[1:] {
 		switch {
 		case a == "--no-ble":
 			useBLE = false
+		case a == "--knob-too":
+			knobToo = true
 		case strings.HasPrefix(a, "--"):
-			return fmt.Errorf("知らない指定 %s（使えるのは --no-ble）", a)
+			return fmt.Errorf("知らない指定 %s（使えるのは --no-ble・--knob-too）", a)
 		default:
 			configPath = a
 		}
@@ -44,7 +48,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	config.ShakerAlsoKnob = knobToo
 	fmt.Printf("設定 %s：デバイス %d 台\n", configPath, len(config.Roles))
+	if knobToo {
+		fmt.Println("塩・こしょうのデバイスのつまみでも火を変える（--knob-too。振った直後の 2 秒は、つまみを見ない）")
+	}
 	kitchen := NewKitchen(config)
 	log, err := CreateEventLog("logs")
 	if err != nil {
@@ -237,13 +245,21 @@ func now() string {
 	return time.Now().Format("15:04:05.000")
 }
 
-// describe は表示する文。位置は 1 秒に何十回も来るので表示しない（ログには残る）
+// describe は表示する文。位置・見えている物の一覧は 1 秒に何十回も来るので表示しない（ログには残る）
 func describe(ev ServerEvent) (string, bool) {
 	switch e := ev.(type) {
-	case PositionOut:
+	case PositionOut, ItemsOut:
 		return "", false
 	case CutOut:
 		return fmt.Sprintf("%s を切った（%d 個）", e.Item, e.Count), true
+	case DoorOut:
+		if !e.Open {
+			return "電子レンジの扉 閉めた", true
+		}
+		if e.Angle != nil {
+			return fmt.Sprintf("電子レンジの扉 開いた（%.0f 度）", *e.Angle), true
+		}
+		return "電子レンジの扉 開いた", true
 	case AddOut:
 		zone := e.Zone
 		switch zone {

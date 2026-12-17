@@ -36,6 +36,7 @@ namespace Omamagoto.Testing
         KeyboardEventSender keyboard;
         Kitchen.BoardVegetableView board;
         VegetableTestSender vegetables;
+        CuttingStageView cuttingStage;
         readonly List<Button> buttons = new List<Button>();
         bool visible;
         GUIStyle headerStyle;
@@ -70,6 +71,8 @@ namespace Omamagoto.Testing
             keyboard = GetComponent<KeyboardEventSender>();
             if (keyboard == null) keyboard = gameObject.AddComponent<KeyboardEventSender>(); // ボタンの中身は、キーの操作と同じ
             vegetables = GetComponent<VegetableTestSender>(); // なくてもよい
+            cuttingStage = GetComponent<CuttingStageView>();
+            if (cuttingStage == null) cuttingStage = gameObject.AddComponent<CuttingStageView>(); // 野菜を切る画面（12-08）
             Visible = Application.isEditor || showInBuild;
             MakeButtons();
         }
@@ -86,6 +89,8 @@ namespace Omamagoto.Testing
             {
                 keyboard = GetComponent<KeyboardEventSender>();
                 vegetables = GetComponent<VegetableTestSender>();
+                cuttingStage = GetComponent<CuttingStageView>();
+                if (cuttingStage == null) cuttingStage = gameObject.AddComponent<CuttingStageView>();
                 if (keyboard != null) MakeButtons();
             }
             if (Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame) Visible = !Visible;
@@ -100,6 +105,8 @@ namespace Omamagoto.Testing
 
             if (vegetables != null) Add("まな板", "野菜を出す（B）", vegetables.NextBoardVegetable); // 12-07：かえる → 出す
             if (vegetables != null) Add("まな板", "野菜を減らす（X）", vegetables.RemoveLastVegetable); // 12-07
+            if (vegetables != null) Add("まな板", "マウスの包丁 オン・オフ（T）", vegetables.ToggleKnifeMode); // 12-08
+            if (cuttingStage != null) Add("まな板", "野菜を切る画面（G）", cuttingStage.Toggle); // 12-08
             Add("まな板", "フライパンへ（A）", keyboard.AddToPan);
             // 包丁を野菜に当てないので、振っても切れない（本番で、包丁が野菜からはなれた所で振ったとき）
             Add("まな板", "包丁を振るだけ（K）", keyboard.Swing);
@@ -203,7 +210,8 @@ namespace Omamagoto.Testing
                 string shown = board != null
                     ? (board.Root != null && board.Root.childCount > 0 && !board.IsCut ? board.Item : null)
                     : vegetables != null ? vegetables.BoardVegetable : null;
-                return $"{group}（切れる野菜：{shown ?? "なし"}）";
+                string knife = vegetables != null && vegetables.KnifeMode ? "・包丁：オン" : "";
+                return $"{group}（切れる野菜：{shown ?? "なし"}{knife}）";
             }
             if (group == "コンロの野菜" && vegetables != null) return $"{group}（{(vegetables.IsTesting ? "テスト中・ドラッグで動かす・右クリックで消す" : "止まっている")}）";
             if (group == "そのほか") return $"{group}（扉：{(keyboard.DoorOpen ? "開いている" : "閉まっている")}）";
