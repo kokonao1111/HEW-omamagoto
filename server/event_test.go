@@ -212,6 +212,17 @@ func TestParsesCameraItems(t *testing.T) {
 	}
 }
 
+func TestTrackedPanItems(t *testing.T) {
+	const items = `[{"item":"pan","x":0.5,"y":0.4},{"item":"carrot","x":0.6,"y":0.3,"trackId":8,"inPan":true},{"item":"carrot","x":0.2,"y":0.4,"trackId":9}]`
+	m := parseCamera(t, `{"ts":1,"seq":2,"event":"items","zone":"stove","items":`+items+`}`)
+	e := m.Event.(Items)
+	b, err := Stamp(ItemsOut{Zone: e.Zone, Items: e.Items}, 1, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, b, `{"device":"server","ts":1,"seq":9,"event":"items","zone":"stove","items":`+items+`}`)
+}
+
 func TestStampedItems(t *testing.T) {
 	b, err := Stamp(ItemsOut{Zone: "stove", Items: []SeenItem{{Item: "pepper", X: 0.3, Y: 0.6}}}, 1, 9)
 	if err != nil {
