@@ -53,6 +53,7 @@ namespace Omamagoto.Tests
             router.OnAdd += e => received.Add(e.Type);
             router.OnSeason += e => received.Add(e.Type);
             router.OnFire += e => received.Add(e.Type);
+            router.OnTilt += e => received.Add(e.Type);
             router.OnServe += e => received.Add(e.Type);
             router.OnReset += e => received.Add(e.Type);
             router.OnStatus += e => received.Add(e.Type);
@@ -60,7 +61,7 @@ namespace Omamagoto.Tests
             string[] all =
             {
                 EventNames.Position, EventNames.Swing, EventNames.Cut, EventNames.Add, EventNames.Season,
-                EventNames.Fire, EventNames.Serve, EventNames.Reset, EventNames.Status,
+                EventNames.Fire, EventNames.Tilt, EventNames.Serve, EventNames.Reset, EventNames.Status,
             };
             for (int i = 0; i < all.Length; i++) router.Receive(Event(all[i], i + 1));
 

@@ -79,6 +79,6 @@ func TestLoadsRepositoryConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eq(t, roleOf(c, "AC:27:6E:D3:5C:3C"), RoleSalt)
+	eq(t, roleOf(c, "AC:27:6E:D3:5C:3C"), RolePan)
 	eq(t, c.WS.Listen, "0.0.0.0:9000")
 }

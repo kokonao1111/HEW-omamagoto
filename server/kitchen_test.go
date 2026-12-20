@@ -215,3 +215,34 @@ func TestCameraDoorGoesToUnity(t *testing.T) {
 	eq(t, k.HandleCamera(1, cam(1000, 1, Door{Open: true, Angle: f64(30)})),
 		accepted(DoorOut{Open: true, Angle: f64(30)}))
 }
+
+func TestPanTiltToScreen(t *testing.T) {
+	k := kitchen(t)
+	const pan = "AA:BB:CC:DD:EE:04"
+	k.config.Roles[pan] = RolePan
+	m := parseDevice(t, `{"device":"AA:BB:CC:DD:EE:04","ts":10,"seq":1,"event":"tilt","tilt":45,"pitch":30,"roll":-30}`)
+	eq(t, k.Handle(msg(knob, 10, 1, m.Event)).Kind, NotForRole)
+	for seq := uint64(1); seq <= 2; seq++ {
+		m.Seq = seq
+		got := k.Handle(m)
+		eq(t, got.Kind, Accepted)
+		eq(t, len(got.Events), 1)
+		data, err := Stamp(got.Events[0], 123, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, string(data), `{"device":"server","ts":123,"seq":4,"event":"tilt","tilt":45,"pitch":30,"roll":-30}`)
+		eq(t, k.Handle(m).Kind, Duplicate)
+	}
+	// 古い形式は方向不明。水平と区別し、勝手に傾けない。
+	old := parseDevice(t, `{"device":"AA:BB:CC:DD:EE:04","ts":20,"seq":3,"event":"tilt","tilt":35}`)
+	eq(t, len(k.Handle(old).Events), 0)
+	zero := parseDevice(t, `{"device":"AA:BB:CC:DD:EE:04","ts":30,"seq":4,"event":"tilt","tilt":0,"pitch":0,"roll":0,"autoZero":true}`)
+	got := k.Handle(zero)
+	eq(t, len(got.Events), 1)
+	data, err := Stamp(got.Events[0], 456, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, string(data), `{"device":"server","ts":456,"seq":5,"event":"tilt","tilt":0,"pitch":0,"roll":0,"autoZero":true}`)
+}

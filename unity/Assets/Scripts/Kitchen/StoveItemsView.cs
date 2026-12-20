@@ -489,6 +489,7 @@ namespace Omamagoto.Kitchen
                     continue;
                 }
                 Vector3 target = pair.Value;
+                contacts.RestoreLevel(shape);
                 bool anchored = panOffsets.TryGetValue(shape, out Vector3 offset) && pan != null && pan.Present;
                 if (!anchored) contacts.Forget(shape);
                 bool inPan = anchored || (!trackIds.ContainsKey(shape) && pan != null && IsInPan(target));
@@ -555,7 +556,8 @@ namespace Omamagoto.Kitchen
                 fallSpeeds.TryGetValue(shape, out float falling);
                 if (inPan && pan.IsResting && falling == 0 && Vector3.Distance(shape.position, placed) < 0.003f) StartPhysics(shape, target);
             }
-            if (pan != null) contacts.Resolve(pan.transform.position);
+            if (pan != null)
+                contacts.Resolve(pan.transform.position, pan.transform.rotation * Quaternion.Inverse(pan.RestRotation));
         }
 
         /// <summary>

@@ -266,3 +266,14 @@ func TestStampedDoor(t *testing.T) {
 	}
 	sameJSON(t, b, `{ "device": "server", "ts": 1, "seq": 10, "event": "door", "open": false }`)
 }
+
+func TestRejectInvalidPanAngles(t *testing.T) {
+	for _, angles := range []string{
+		`"tilt":181`, `"tilt":15,"roll":0`, `"tilt":12,"pitch":-91,"roll":0`,
+		`"tilt":10,"pitch":0,"roll":null`, `"tilt":12,"pitch":0,"roll":91`,
+	} {
+		if _, err := ParseDeviceMessage(`{"device":"pan","ts":1,"seq":1,"event":"tilt",` + angles + `}`); err == nil {
+			t.Errorf("invalid tilt accepted: %s", angles)
+		}
+	}
+}

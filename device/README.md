@@ -108,7 +108,7 @@ uv run --with bleak tools/ble_monitor.py
 - `hello` は起動時に 1 回。`board` は M5Unified の機種番号（26 = StickS3）
 - `battery` は起動時と 30 秒ごと
 - `knob` は火の強さの段階が変わったときだけ。`level` は 0=切・1=弱・2=中・3=強
-- `tilt` イベントは傾き表示中に約 100 ms ごと。画面は小数 1 桁、JSON の `tilt`（全体）、`pitch`（前後）、`roll`（左右）は整数の度数。サーバーは現在 `tilt` のみを読み取る。
+- `tilt` イベントは傾き表示中に約 100 ms ごと。画面は小数 1 桁、JSON の `tilt`（全体）、`pitch`（前後）、`roll`（左右）は整数の度数。サーバーで役割を `pan` にすると、3 つの角度が Unity に届く。[接続手順](../unity/README.md#フライパンの傾きを同期する)
 - `ts` は起動からのミリ秒
 
 ## 振りの判定（src/shake.cpp）

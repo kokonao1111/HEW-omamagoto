@@ -45,7 +45,13 @@ type Knob struct {
 	Angle int32
 }
 
-type Tilt struct{ Tilt int32 }
+// Tilt はフライパンの基準姿勢からの角度。旧形式には前後・左右の区別がない。
+type Tilt struct {
+	Tilt     int32  `json:"tilt"`
+	Pitch    *int32 `json:"pitch,omitempty"`
+	Roll     *int32 `json:"roll,omitempty"`
+	AutoZero bool   `json:"autoZero,omitempty"`
+}
 
 type Switch struct {
 	Name string
@@ -109,7 +115,29 @@ func deviceEvent(kind string, f fields) (DeviceEvent, error) {
 		return e, err
 	case "tilt":
 		var e Tilt
-		e.Tilt, err = need[int32](f, "tilt")
+		if e.Tilt, err = need[int32](f, "tilt"); err != nil {
+			return nil, err
+		}
+		if e.Tilt < 0 || e.Tilt > 180 {
+			return nil, errors.New("tilt は 0〜180 度")
+		}
+		if f["pitch"] != nil || f["roll"] != nil {
+			pitch, err := need[int32](f, "pitch")
+			if err != nil {
+				return nil, err
+			}
+			roll, err := need[int32](f, "roll")
+			if err != nil {
+				return nil, err
+			}
+			if pitch < -90 || pitch > 90 || roll < -90 || roll > 90 {
+				return nil, errors.New("pitch・roll は -90〜90 度")
+			}
+			e.Pitch, e.Roll = &pitch, &roll
+		}
+		if f["autoZero"] != nil {
+			e.AutoZero, err = need[bool](f, "autoZero")
+		}
 		return e, err
 	case "switch":
 		var e Switch
@@ -354,6 +382,11 @@ func Stamp(ev ServerEvent, ts int64, seq uint64) ([]byte, error) {
 
 func eventJSON(ev ServerEvent) any {
 	switch e := ev.(type) {
+	case Tilt:
+		return struct {
+			Event string `json:"event"`
+			Tilt
+		}{"tilt", e}
 	case PositionOut:
 		return struct {
 			Event   string     `json:"event"`
