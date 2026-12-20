@@ -39,6 +39,8 @@ namespace Omamagoto.Tests
         [UnityTest]
         public IEnumerator TrackedVegetablesFollowMovingPanAndKeepIdentity()
         {
+            // 中心間隔 46 mm に収まる大きさにして、接触補正を受けないときの追従を測る。
+            TestFields.Set(view, "itemScale", 0.6f);
             var router = routerObject.GetComponent<EventRouter>();
             var camera = new LocalEventSender("server", router);
             var obj = new GameObject("Pan");
@@ -79,6 +81,91 @@ namespace Omamagoto.Tests
                 Assert.AreEqual(0, view.VisibleCount);
             }
             finally { Object.Destroy(obj); }
+        }
+
+        static void AssertInsidePan(Transform shape, Transform pan)
+        {
+            var box = shape.GetComponent<BoxCollider>();
+            foreach (int x in new[] { -1, 1 })
+            foreach (int z in new[] { -1, 1 })
+            {
+                Vector3 corner = box.center + Vector3.Scale(box.size, new Vector3(x, -1, z)) * 0.5f;
+                Vector3 offset = shape.TransformPoint(corner) - pan.position;
+                Assert.GreaterOrEqual(offset.y, 0.00349f, "底を抜けている");
+                Assert.LessOrEqual(new Vector2(offset.x, offset.z).magnitude, 0.0671f, "角が壁を抜けている");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TrackedEggplantTurnsAtRimAndSeparatesFromOnion()
+        {
+            var router = routerObject.GetComponent<EventRouter>();
+            var camera = new LocalEventSender("server", router);
+            var obj = new GameObject("Pan");
+            obj.SetActive(false);
+            obj.transform.position = KitchenLayout.PanRestBottomCenter;
+            var pan = obj.AddComponent<PanView>();
+            TestFields.Set(pan, "router", router);
+            obj.SetActive(true);
+            var model = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            model.SetActive(false);
+            var round = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            round.SetActive(false);
+            round.transform.localScale = new Vector3(0.1f, 0.11f, 0.1f);
+            model.transform.localScale = new Vector3(0.064f, 0.2f, 0.064f);
+            TestFields.Set(view, "models", new[] {
+                new StoveItemsView.ItemModel { item = "onion", model = round },
+                new StoveItemsView.ItemModel { item = "eggplant", model = model, lieDown = true }
+            });
+
+            try
+            {
+                var center = new SeenItem { Item = "pan", X = 0.5f, Y = 0.52f };
+                var egg = new SeenItem { Item = "eggplant", X = 0.2f, Y = 0.52f, TrackId = 1, InPan = true };
+                var onion = new SeenItem { Item = "onion", X = 0.5f, Y = 0.52f, TrackId = 2, InPan = true };
+                float until = Time.time + 0.45f;
+                do
+                {
+                    camera.Items("stove", center, egg);
+                    yield return null;
+                    AssertInsidePan(view.Visible("eggplant")[0], obj.transform);
+                } while (Time.time < until);
+                Transform a = view.Visible("eggplant")[0];
+                Assert.Greater(Mathf.Abs(a.right.z), 0.95f, "縁に沿って回っていない");
+                Assert.Less(a.position.x - obj.transform.position.x, -0.02f, "中央に戻しすぎ");
+
+                // 同じ場所を検出しても両方を底に並べ、検出順が入れ替わっても重ねない。
+                egg.X = center.X;
+                for (int i = 0; i < 20; ++i)
+                {
+                    if (i % 2 == 0) camera.Items("stove", center, egg, onion);
+                    else camera.Items("stove", center, onion, egg);
+                    yield return null;
+                    Transform b = view.Visible("onion")[0];
+                    AssertInsidePan(a, obj.transform);
+                    AssertInsidePan(b, obj.transform);
+                    Assert.AreEqual(obj.transform.position.y + 0.0035f, a.position.y, 0.0001f);
+                    Assert.AreEqual(a.position.y, b.position.y, 0.0001f);
+                    Assert.IsFalse(Physics.ComputePenetration(a.GetComponent<BoxCollider>(), a.position, a.rotation,
+                        b.GetComponent<BoxCollider>(), b.position, b.rotation, out _, out _));
+                }
+                egg.InPan = false;
+                egg.X = 0.05f;
+                camera.Items("stove", center, egg);
+                yield return null;
+                Assert.Greater(Vector3.Distance(a.position, obj.transform.position), 0.09f);
+                egg.InPan = true;
+                egg.X = center.X;
+                camera.Items("stove", center, egg);
+                yield return null;
+                Assert.AreEqual(obj.transform.position.x, a.position.x, 0.0001f);
+            }
+            finally
+            {
+                Object.Destroy(model);
+                Object.Destroy(round);
+                Object.Destroy(obj);
+            }
         }
 
         [UnityTest]
