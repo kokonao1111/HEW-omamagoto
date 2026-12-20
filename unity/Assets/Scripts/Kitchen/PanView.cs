@@ -115,12 +115,15 @@ namespace Omamagoto.Kitchen
 
         void OnEnable()
         {
+            router.OnTilt += HandleTilt;
             router.OnServe += HandleServe;
             router.OnReset += HandleReset;
         }
 
         void OnDisable()
         {
+            router.OnTilt -= HandleTilt;
+            sensorUntil = -1;
             router.OnServe -= HandleServe;
             router.OnReset -= HandleReset;
             SetPresent(true); // 次に動かすときは、ある状態から
@@ -264,6 +267,7 @@ namespace Omamagoto.Kitchen
 
         void HandleReset(ScreenEvent e)
         {
+            sensorUntil = -1;
             PutBackNow();
             inPan.Clear();
             spilled.Clear();
@@ -424,6 +428,11 @@ namespace Omamagoto.Kitchen
         PanPlacement placement;
         Vector3 restPosition;      // 五徳の上の位置（はじめの位置）
         Quaternion restRotation;
+        Quaternion sensorRotation;
+        float sensorUntil = -1;
+        const float SensorTimeout = 0.6f; // 10 Hz。通信が止まれば水平に戻す
+        public bool ReceivingTilt => Time.unscaledTime < sensorUntil;
+        public const float MaxTilt = 75f;
         HoldState holdState = HoldState.Resting;
         Vector3 holdPosition;      // 手の位置（持っているとき）
         Vector3 trackTarget;       // カメラが見た本物のフライパンの、底の真ん中（12-15）
@@ -506,10 +515,23 @@ namespace Omamagoto.Kitchen
             holdRotation = rotation;
         }
 
+        // M5 の pitch と roll は各軸の水平面からの傾斜角。合成角は tilt を使う。
+        // 奥は +Z、右は +X。カメラの位置とマウスの操作は変更しない。
+        void HandleTilt(ScreenEvent e)
+        {
+            if (!e.Tilt.HasValue || !e.Pitch.HasValue || !e.Roll.HasValue) return;
+            float angle = e.Tilt.Value, pitch = e.Pitch.Value, roll = e.Roll.Value;
+            if (!(angle >= 0 && angle <= 180 && Mathf.Abs(pitch) <= 90 && Mathf.Abs(roll) <= 90)) return;
+            Vector3 axis = new Vector3(Mathf.Sin(pitch * Mathf.Deg2Rad), 0, -Mathf.Sin(roll * Mathf.Deg2Rad));
+            sensorRotation = axis.sqrMagnitude < 1e-6f ? restRotation :
+                Quaternion.AngleAxis(Mathf.Min(angle, MaxTilt), axis.normalized) * restRotation;
+            sensorUntil = Time.unscaledTime + SensorTimeout;
+        }
+
         /// <summary>
         /// コンロのカメラが見た本物のフライパンの場所（底の真ん中。高さは使わない）へ、Unity のフライパンを動かす（12-15）。
         /// 毎回呼んでよい。五徳から 10 cm 以内（本物のコンロの上）なら五徳の上にのせる（火が当たる・焼ける）。ほかの所なら、下の物（天板・台・まな板）の上に置く。
-        /// 傾き・振る動きは使わない（まっすぐのまま。傾き・振りはフライパンに付ける M5 の担当）。マウスで持っているあいだは、マウスが優先
+        /// 傾きは M5 から受け取る。マウスで持っているあいだは、マウスが優先
         /// </summary>
         public void FollowCamera(Vector3 seen)
         {
@@ -540,7 +562,9 @@ namespace Omamagoto.Kitchen
         /// <summary>カメラが止まった：五徳の上（いつもの場所）へもどす（12-15）</summary>
         public void StopFollowingCamera()
         {
-            if (holdState == HoldState.Tracked) holdState = HoldState.Placing;
+            if (holdState != HoldState.Tracked) return;
+            if (ReceivingTilt) trackTarget = restPosition;
+            else holdState = HoldState.Placing;
         }
 
         /// <summary>カメラが見た場所へ動かしているか（五徳の上に着いて止まったら false）</summary>
@@ -588,6 +612,12 @@ namespace Omamagoto.Kitchen
 
         void FixedUpdate()
         {
+            // カメラなしでも五徳の上で傾けられる。手で持っている間は Hold を優先。
+            if (holdState == HoldState.Resting && ReceivingTilt && sensorRotation != restRotation)
+            {
+                trackTarget = restPosition;
+                holdState = HoldState.Tracked;
+            }
             if (holdState == HoldState.Held) MoveHeld();
             else if (holdState == HoldState.Placing) PlaceOnBurner();
             else if (holdState == HoldState.Lowering) LowerDown();
@@ -606,13 +636,15 @@ namespace Omamagoto.Kitchen
             float dt = Time.fixedDeltaTime;
             float k = 1 - Mathf.Exp(-dt / CameraFollowSeconds);
             Vector3 current = body.position;
+            Quaternion targetRotation = ReceivingTilt ? sensorRotation : restRotation;
+            Quaternion rotation = Quaternion.RotateTowards(body.rotation, targetRotation, 360f * dt);
             Vector3 next = Vector3.MoveTowards(current, Vector3.Lerp(current, trackTarget, k), holdMaxSpeed * dt);
-            next.y = Mathf.Max(next.y, placement.FootprintTop(next, restRotation)); // 横に動くあいだ、五徳のふちなどにめりこまない
             if (Vector3.Distance(next, trackTarget) < 0.0005f) next = trackTarget;
+            next.y = Mathf.Max(next.y, placement.FootprintTop(next, rotation, includeTilt: true));
             body.MovePosition(next);
-            body.MoveRotation(Quaternion.RotateTowards(body.rotation, restRotation, 240f * dt));
+            body.MoveRotation(rotation);
             WakePieces();
-            if (next == restPosition && trackTarget == restPosition)
+            if (next == restPosition && trackTarget == restPosition && rotation == restRotation)
             {
                 holdState = HoldState.Resting;
                 body.MovePosition(restPosition);

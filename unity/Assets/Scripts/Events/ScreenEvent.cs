@@ -65,6 +65,11 @@ namespace Omamagoto.Events
         /// <summary>火の強さ。0=切、1=弱、2=中、3=強</summary>
         [JsonProperty("level")] public int? Level;
 
+        // フライパンの傾き（度）。奥を下げると pitch が正、右を下げると roll が正。
+        [JsonProperty("tilt")] public float? Tilt;
+        [JsonProperty("pitch")] public float? Pitch;
+        [JsonProperty("roll")] public float? Roll;
+
         // ---- 提供（serve） ----
 
         /// <summary>点数（0〜100）</summary>
@@ -139,6 +144,7 @@ namespace Omamagoto.Events
         public const string Add = "add";
         public const string Season = "season";
         public const string Fire = "fire";
+        public const string Tilt = "tilt";
         public const string Serve = "serve";
         public const string Reset = "reset";
         public const string Status = "status";

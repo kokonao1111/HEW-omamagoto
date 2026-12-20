@@ -48,7 +48,7 @@ namespace Omamagoto.Testing
         [Tooltip("ホイール 1 目盛りで傾ける角度（度）")]
         [SerializeField] float panTiltPerNotch = 6f;
         /// <summary>傾けられる角度の上限（度）。12-07：40 → 75（皿に流しこめる・こぼせる）。シーンに保存しない（古い値が残らないように）</summary>
-        const float panMaxTilt = 75f;
+        const float panMaxTilt = PanView.MaxTilt;
 
         LocalEventSender sender;
         DemoPlayer demo;

@@ -97,6 +97,15 @@ func (k *Kitchen) Handle(msg DeviceMessage) Handled {
 	case Battery:
 		k.battery[device] = e.Percent
 		return accepted()
+	case Tilt:
+		if role != RolePan {
+			break
+		}
+		if e.Pitch == nil || e.Roll == nil {
+			return accepted()
+		}
+		// 同じ角度も送り続ける。Unity が静止と通信断を区別するため。
+		return accepted(e)
 	case Shake:
 		if role != RoleSalt && role != RolePepper {
 			break

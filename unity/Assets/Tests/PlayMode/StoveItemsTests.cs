@@ -1,5 +1,6 @@
 using System.Collections;
 using NUnit.Framework;
+using Newtonsoft.Json;
 using Omamagoto.Events;
 using Omamagoto.Kitchen;
 using Omamagoto.Testing;
@@ -34,6 +35,111 @@ namespace Omamagoto.Tests
         {
             Object.Destroy(view.gameObject);
             Object.Destroy(routerObject);
+        }
+
+        [UnityTest]
+        public IEnumerator PanTiltFollowsSensorWithAndWithoutCamera()
+        {
+            var router = routerObject.GetComponent<EventRouter>();
+            var camera = new LocalEventSender("server", router);
+            var obj = new GameObject("Pan");
+            obj.SetActive(false);
+            obj.transform.position = KitchenLayout.PanRestBottomCenter;
+            var pan = obj.AddComponent<PanView>();
+            TestFields.Set(pan, "router", router);
+            obj.SetActive(true);
+            void Tilt(int tilt, int pitch, int roll)
+            {
+                string json = $"{{\"event\":\"tilt\",\"tilt\":{tilt},\"pitch\":{pitch},\"roll\":{roll}}}";
+                router.Receive(JsonConvert.DeserializeObject<ScreenEvent>(json));
+            }
+            try
+            {
+                // カメラがなくても、前に傾けると奥のふちが下がる。
+                for (int i = 0; i < 20; i++)
+                {
+                    Tilt(30, 30, 0);
+                    yield return new WaitForFixedUpdate();
+                }
+                yield return null;
+                Assert.AreEqual(30, Vector3.Angle(Vector3.up, obj.transform.up), 1);
+                Assert.Greater(obj.transform.up.z, 0.48f);
+                Assert.Greater(obj.transform.position.y, pan.RestPosition.y + 0.03f);
+
+                // カメラが位置を更新し続けても、左右の傾きと中の野菜はパンに追従する。
+                var center = new SeenItem { Item = "pan", X = 0.75f, Y = 0.52f };
+                var pepper = new SeenItem { Item = "pepper", X = 0.75f, Y = 0.52f, TrackId = 1, InPan = true };
+                for (int i = 0; i < 28; i++)
+                {
+                    camera.Items("stove", center, pepper);
+                    Tilt(35, 0, -35);
+                    yield return new WaitForFixedUpdate();
+                    yield return null;
+                }
+                Assert.Greater(obj.transform.position.x, pan.RestPosition.x + 0.02f);
+                Assert.AreEqual(-Mathf.Sin(35 * Mathf.Deg2Rad), obj.transform.up.x, 0.02f);
+                var vegetable = view.Visible("pepper")[0];
+                Assert.Less(Vector3.Angle(vegetable.up, obj.transform.up), 1);
+                AssertInsidePan(vegetable, obj.transform);
+
+                // 同じ位置のままゼロ合わせ、続いて斜めに傾ける。
+                for (int i = 0; i < 20; i++)
+                {
+                    camera.Items("stove", center, pepper);
+                    Tilt(0, 0, 0);
+                    yield return new WaitForFixedUpdate();
+                }
+                yield return null;
+                Assert.Less(Quaternion.Angle(obj.transform.rotation, pan.RestRotation), 1);
+                Assert.Greater(obj.transform.position.x, pan.RestPosition.x + 0.02f);
+                for (int i = 0; i < 22; i++)
+                {
+                    Tilt(45, -30, 30);
+                    yield return new WaitForFixedUpdate();
+                }
+                yield return null;
+                Assert.AreEqual(0.5f, obj.transform.up.x, 0.02f);
+                Assert.AreEqual(-0.5f, obj.transform.up.z, 0.02f);
+                yield return new WaitForSeconds(1.1f);
+                Assert.Less(Quaternion.Angle(obj.transform.rotation, pan.RestRotation), 1);
+            }
+            finally { Object.Destroy(obj); }
+        }
+
+        [UnityTest]
+        public IEnumerator PanTiltRespectsMouseLimitAndReset()
+        {
+            var router = routerObject.GetComponent<EventRouter>();
+            var obj = new GameObject("Pan");
+            obj.SetActive(false);
+            obj.transform.position = KitchenLayout.PanRestBottomCenter;
+            var pan = obj.AddComponent<PanView>();
+            TestFields.Set(pan, "router", router);
+            obj.SetActive(true);
+            var tilt = new ScreenEvent { Type = EventNames.Tilt, Tilt = 90, Pitch = 0, Roll = 90 };
+            try
+            {
+                for (int i = 0; i < 22; i++)
+                {
+                    router.Receive(tilt);
+                    yield return new WaitForFixedUpdate();
+                }
+                yield return null;
+                Assert.AreEqual(75, Vector3.Angle(obj.transform.up, Vector3.up), 1);
+                sender.Reset();
+                yield return new WaitForFixedUpdate();
+                yield return null;
+                Assert.Less(Quaternion.Angle(obj.transform.rotation, pan.RestRotation), 1);
+                for (int i = 0; i < 20; i++)
+                {
+                    pan.Hold(pan.RestPosition + Vector3.up * 0.1f, pan.RestRotation);
+                    router.Receive(tilt);
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.IsTrue(pan.IsHeld);
+                Assert.Less(Quaternion.Angle(obj.transform.rotation, pan.RestRotation), 1);
+            }
+            finally { Object.Destroy(obj); }
         }
 
         [UnityTest]
@@ -90,7 +196,7 @@ namespace Omamagoto.Tests
             foreach (int z in new[] { -1, 1 })
             {
                 Vector3 corner = box.center + Vector3.Scale(box.size, new Vector3(x, -1, z)) * 0.5f;
-                Vector3 offset = shape.TransformPoint(corner) - pan.position;
+                Vector3 offset = pan.InverseTransformPoint(shape.TransformPoint(corner));
                 Assert.GreaterOrEqual(offset.y, 0.00349f, "底を抜けている");
                 Assert.LessOrEqual(new Vector2(offset.x, offset.z).magnitude, 0.0671f, "角が壁を抜けている");
             }

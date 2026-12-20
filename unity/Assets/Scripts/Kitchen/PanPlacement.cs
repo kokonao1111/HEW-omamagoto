@@ -95,14 +95,23 @@ namespace Omamagoto.Kitchen
         /// フライパン（底の真ん中が position、向き rotation）の下にある物の、いちばん高い所（m）。
         /// 柄の下の物は、柄の高さの分だけ低く数える（柄は底より上にあるので）
         /// </summary>
-        public float FootprintTop(Vector3 position, Quaternion rotation)
+        public float FootprintTop(Vector3 position, Quaternion rotation, bool includeTilt = false)
         {
             float top = CircleTop(position, Radius);
+            // 低い側の底・縁が五徳を抜けない分だけ中心を持ち上げる。
+            Vector3 up = includeTilt ? rotation * Vector3.up : Vector3.up;
+            float slope = new Vector2(up.x, up.z).magnitude;
+            top += Radius * slope;
             if (handleReach > Radius)
             {
-                Vector3 direction = Vector3.ProjectOnPlane(rotation * handleDirection, Vector3.up).normalized;
-                for (float d = Radius; d <= handleReach; d += HandleStep)
-                    top = Mathf.Max(top, CircleTop(position + direction * d, 0.012f) - handleBottom);
+                Vector3 direction = rotation * handleDirection;
+                if (!includeTilt) direction = Vector3.ProjectOnPlane(direction, Vector3.up).normalized;
+                for (float d = Radius; ; d += HandleStep)
+                {
+                    Vector3 offset = direction * Mathf.Min(d, handleReach) + up * handleBottom;
+                    top = Mathf.Max(top, CircleTop(position + offset, 0.012f) - offset.y + 0.012f * slope);
+                    if (d >= handleReach) break;
+                }
             }
             return top;
         }

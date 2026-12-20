@@ -19,6 +19,7 @@ namespace Omamagoto.Kitchen
             public BoxCollider Box;
             public Vector2 Position, Velocity, Right, Forward, Half;
             public Vector3 CenterOffset;
+            public Quaternion LevelRotation;
             public float Height, Bottom, FallSpeed;
 
             public float Reach(Vector2 axis) =>
@@ -45,7 +46,18 @@ namespace Omamagoto.Kitchen
         readonly List<Piece> active = new List<Piece>();
 
         public void Forget(Transform shape) => tracked.Remove(shape);
-        public void Clear() => tracked.Clear();
+        public void Clear()
+        {
+            foreach (var p in tracked.Values)
+                if (p.Shape != null) p.Shape.rotation = p.LevelRotation;
+            tracked.Clear();
+        }
+
+        // カメラの向きと接触の計算は水平面上で行う。前フレームの傾きを重ねない。
+        public void RestoreLevel(Transform shape)
+        {
+            if (tracked.TryGetValue(shape, out var p)) shape.rotation = p.LevelRotation;
+        }
         public void BeginFrame() => active.Clear();
 
         static Vector2 Horizontal(Vector3 v) => new Vector2(v.x, v.z);
@@ -91,6 +103,7 @@ namespace Omamagoto.Kitchen
                 p.Forward = Horizontal(shape.forward).normalized;
             }
 
+            p.LevelRotation = shape.rotation;
             p.CenterOffset = shape.TransformVector(p.Box.center);
             target += Horizontal(p.CenterOffset);
             p.Position = p.Limit(added ? target :
@@ -127,7 +140,7 @@ namespace Omamagoto.Kitchen
             return true;
         }
 
-        public void Resolve(Vector3 panCenter)
+        public void Resolve(Vector3 panCenter, Quaternion tilt)
         {
             for (int pass = 0; pass < 10; ++pass)
             {
@@ -151,8 +164,8 @@ namespace Omamagoto.Kitchen
                 p.FallSpeed += 9.8f * Time.deltaTime;
                 p.Bottom = Mathf.Max(floor, p.Bottom - p.FallSpeed * Time.deltaTime);
                 if (p.Bottom == floor) p.FallSpeed = 0;
-                p.Shape.position = panCenter + new Vector3(p.Position.x, p.Bottom + p.Height / 2, p.Position.y)
-                    - p.CenterOffset;
+                Vector3 local = new Vector3(p.Position.x, p.Bottom + p.Height / 2, p.Position.y) - p.CenterOffset;
+                p.Shape.SetPositionAndRotation(panCenter + tilt * local, tilt * p.LevelRotation);
             }
         }
     }

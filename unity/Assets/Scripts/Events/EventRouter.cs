@@ -22,6 +22,7 @@ namespace Omamagoto.Events
         public event Action<ScreenEvent> OnAdd;
         public event Action<ScreenEvent> OnSeason;
         public event Action<ScreenEvent> OnFire;
+        public event Action<ScreenEvent> OnTilt;
         public event Action<ScreenEvent> OnServe;
         public event Action<ScreenEvent> OnReset;
         public event Action<ScreenEvent> OnStatus;
@@ -54,6 +55,7 @@ namespace Omamagoto.Events
                 case EventNames.Add: OnAdd?.Invoke(e); break;
                 case EventNames.Season: OnSeason?.Invoke(e); break;
                 case EventNames.Fire: OnFire?.Invoke(e); break;
+                case EventNames.Tilt: OnTilt?.Invoke(e); break;
                 case EventNames.Serve: OnServe?.Invoke(e); break;
                 case EventNames.Reset: OnReset?.Invoke(e); break;
                 case EventNames.Status: OnStatus?.Invoke(e); break;
