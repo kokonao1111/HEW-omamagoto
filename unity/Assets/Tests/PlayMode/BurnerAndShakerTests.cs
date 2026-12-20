@@ -94,18 +94,18 @@ namespace Omamagoto.Tests
         public IEnumerator つまみが火の強さの所まで回り_消すと戻る()
         {
             yield return null;
-            // 「消」は 3 時の向き（-90 度）。右回りに回すほど強い（弱 15・中 90・強 180 度）
+            // 「消」は真上（12-21 から。前は 3 時）。右回りに回すほど強い（弱 15・中 90・強 180 度）
             float off = GasBurnerShape.KnobOffDegrees, turn = GasBurnerShape.KnobTurnSign;
-            Assert.AreEqual(0, Mathf.DeltaAngle(knob.localEulerAngles.z, off), 0.5f, "はじめからつまみが回っている（3 時の向きでない）");
+            Assert.AreEqual(0, Mathf.DeltaAngle(knob.localEulerAngles.z, off), 0.5f, "はじめからつまみが回っている（「消」の向きでない）");
 
-            sender.Fire(3); // 強：3 時から右回りに 180 度
+            sender.Fire(3); // 強：「消」から右回りに 180 度
             yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 180)) < 1, 2, "強の所まで回らない");
 
-            sender.Fire(1); // 弱：戻して、3 時から右回りに 15 度
+            sender.Fire(1); // 弱：戻して、「消」から右回りに 15 度
             yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 15)) < 1, 2, "弱の所まで回らない");
 
             sender.Fire(0);
-            yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off)) < 1, 2, "消すと 3 時の向きに戻らない");
+            yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off)) < 1, 2, "消すと「消」の向きに戻らない");
         }
 
         [UnityTest]

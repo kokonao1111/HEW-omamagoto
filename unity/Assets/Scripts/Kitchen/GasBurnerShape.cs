@@ -16,10 +16,11 @@ namespace Omamagoto.Kitchen
         public const int PortCount = 32;
 
         /// <summary>
-        /// つまみの「消」の向き（2026-12-01 ユーザーと決めた）：前から見て 3 時（右）。そこから右回り（時計回り）に回すほど、火が強くなる。
+        /// つまみの「消」の向き：前から見て 12 時（真上）。そこから右回り（時計回り）に回すほど、火が強くなる。
+        /// 12-21：本物のつまみ（M5。0 度が真上・右へ 90 度で弱・真下で中・270 度で強）に合わせて、3 時（12-01 に決めた）から真上にした。
         /// つまみの形は、持ち手の白い印が真上を向くように作ってあるので、これだけ回した所を「消」にする（Unity の Z 回転は、前から見て左回りが +）
         /// </summary>
-        public const float KnobOffDegrees = -90;
+        public const float KnobOffDegrees = 0;
 
         /// <summary>火を強くするときに回す向き：-1 = 前から見て右回り（時計回り）。ユーザーと決めた（はじめ左回りにしたが、右回りに直した）</summary>
         public const float KnobTurnSign = -1;
