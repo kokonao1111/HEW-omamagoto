@@ -112,6 +112,10 @@ namespace Omamagoto.Events
 
         /// <summary>上から見た向き（度。台の x 右 → y 奥 への左回り。position の rot と同じ）。わかる物（にんじん など）だけ。無ければ null（2026-12-15）</summary>
         [JsonProperty("rot")] public float? Rotation;
+
+        // 0 は従来の個体番号なし。InPan の位置は同じ一覧の pan と組にして使う。
+        [JsonProperty("trackId")] public uint TrackId;
+        [JsonProperty("inPan")] public bool InPan;
     }
 
     /// <summary>status で届く、デバイス 1 台の状態</summary>
