@@ -1,0 +1,8 @@
+{
+  "imgsz": 320,
+  "classes": [
+    "eggplant",
+    "onion"
+  ],
+  "base": "logs/setup/pair-train/yolov8n.pt"
+}

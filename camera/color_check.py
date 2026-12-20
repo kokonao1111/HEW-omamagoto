@@ -23,21 +23,51 @@ MIN_FRACTION = 0.15  # 枠の中で、その物の色の画素がこの割合よ
 WORK_SIDE = 96       # 枠をこの大きさ（長い辺）に縮めてから数える（速さのため）
 
 
+def _crop_hsv(frame, det):
+    h, w = frame.shape[:2]
+    x1, y1 = int(max(0, det.x1)), int(max(0, det.y1))
+    x2, y2 = int(min(w, det.x2)), int(min(h, det.y2))
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        return None
+    crop = frame[y1:y2, x1:x2]
+    scale = WORK_SIDE / max(crop.shape[:2])
+    if scale < 1:
+        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+
+
+def onion_masks(hsv):
+    """明るい台の上で白っぽく映る地色も拾う。筋の条件は独立に判定。"""
+    body = cv2.inRange(hsv, (12, 95, 55), (34, 255, 255))
+    bright = cv2.inRange(hsv, (15, 62, 185), (33, 255, 255))
+    marks = cv2.inRange(hsv, (0, 165, 60), (16, 255, 255))
+    return cv2.bitwise_or(body, bright), marks
+
+
+def _toy_onion(hsv):
+    """この玉ねぎの黄土色の地と、濃いオレンジの模様の両方を確認する。"""
+    if hsv is None:
+        return False
+    body, marks = onion_masks(hsv)
+    if cv2.countNonZero(body) < body.size * 0.15 or cv2.countNonZero(marks) < marks.size * 0.025:
+        return False
+    # 指の間の暗い影も marks に入る。明るい黄土色の地の近くに、
+    # 赤みの強いオレンジの塗装があるかをモデル・色補助の両方で確かめる。
+    gold = cv2.inRange(hsv, (15, 70, 110), (34, 255, 255))
+    painted = cv2.inRange(hsv, (0, 165, 115), (12, 255, 255))
+    painted[(hsv[..., 1] < 180) & (hsv[..., 2] < 135)] = 0
+    near_gold = cv2.dilate(gold, np.ones((13, 13), np.uint8))
+    return cv2.countNonZero(painted & near_gold) >= max(4, body.size * 0.003)
+
+
 def color_fraction(frame, det):
     """枠の中で、その物の色の画素の割合（0〜1）。色の範囲がない物は None"""
     ranges = CLASS_COLORS.get(det.cls)
     if not ranges:
         return None
-    h, w = frame.shape[:2]
-    x1, y1 = int(max(0, det.x1)), int(max(0, det.y1))
-    x2, y2 = int(min(w, det.x2)), int(min(h, det.y2))
-    if x2 - x1 < 2 or y2 - y1 < 2:
+    hsv = _crop_hsv(frame, det)
+    if hsv is None:
         return 0.0
-    crop = frame[y1:y2, x1:x2]
-    scale = WORK_SIDE / max(crop.shape[:2])
-    if scale < 1:
-        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     mask = np.zeros(hsv.shape[:2], np.uint8)
     for h0, h1, s0, s1, v0, v1 in ranges:
         mask |= cv2.inRange(hsv, (h0, s0, v0), (h1, s1, v1))
@@ -46,6 +76,8 @@ def color_fraction(frame, det):
 
 def looks_right(frame, det):
     """枠の中に、その物の色があるか（色の範囲がない物は True）"""
+    if det.cls == "onion":
+        return _toy_onion(_crop_hsv(frame, det))
     fraction = color_fraction(frame, det)
     return fraction is None or fraction >= MIN_FRACTION
 
