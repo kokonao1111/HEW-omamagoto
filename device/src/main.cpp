@@ -5,6 +5,7 @@
 // 画面：MAC アドレス（サーバーの設定で役割を決めるときに使う）、バッテリー、傾き、振った回数、つまみの角度と段階
 // ボタン A を押す：振った回数を 0 に戻す
 // ボタン A を長押し：今の位置をつまみの「切」にする（本体に保存するので電源を切っても残る）
+// ボタン B：フライパンの傾き表示・終了。測定中の A はゼロ合わせ
 // シリアルに r を送る：センサーの生データ（raw,ts,ax,ay,az,tilt）の出力を切り替える。しきい値の調整用
 #include <ArduinoJson.h>
 #include <M5Unified.h>
@@ -14,6 +15,7 @@
 #include "ble.h"
 #include "knob.h"
 #include "shake.h"
+#include "tilt.h"
 
 static constexpr uint32_t BATTERY_INTERVAL_MS = 30000;
 static constexpr uint32_t SCREEN_INTERVAL_MS = 100;
@@ -26,6 +28,20 @@ static float last_intensity = 0;
 static KnobDetector knob;
 static Preferences prefs;
 static bool raw_mode = false;
+enum class Screen { Normal, Tilt };
+static Screen screen = Screen::Normal;
+static PanTilt pan;
+static uint32_t last_tilt_ms = 0;
+static struct { float x, y, z; } accel_bias = {};
+static bool log_imu = false;
+
+static void setScreen(Screen next) {
+  screen = next;
+  // USB モニターを閉じたときの送信待ち（標準 100 ms）で IMU の読み取りを止めない。
+  Serial.setTxTimeoutMs(next == Screen::Normal ? 100 : 2);
+  if (next == Screen::Tilt) pan.reset();
+  M5.Display.fillScreen(TFT_BLACK);
+}
 
 static const char* const LEVEL_NAMES[] = {"OFF", "LOW", "MID", "HIGH"};
 
@@ -38,6 +54,49 @@ static void send(JsonDocument& doc) {
   Serial.write(line, len);
   Serial.println();
   ble::send(line, len);
+}
+
+static void showTilt(uint32_t now) {
+  bool stale = now - last_tilt_ms >= 250;
+  bool valid = pan.ready() && !stale;
+  PanAngles a = valid ? pan.angles() : PanAngles{};
+  auto& d = M5.Display;
+  d.startWrite();
+  d.setTextSize(2);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  d.setCursor(6, 14);
+  d.print("TILT  deg");
+  d.setCursor(6, 50);
+  d.setTextSize(4);
+  d.setTextColor(!valid ? TFT_YELLOW : a.tilt >= 30 ? TFT_GREEN : TFT_WHITE, TFT_BLACK);
+  if (valid) d.printf("%5.1f", a.tilt);
+  else d.print("  ---");
+  d.setTextSize(2);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  d.setCursor(6, 105);
+  if (valid) d.printf("F/B %5.1f", fabsf(a.pitch) < 0.05f ? 0.0f : a.pitch);
+  else d.print("F/B   ---");
+  d.setCursor(6, 135);
+  if (valid) d.printf("L/R %5.1f", fabsf(a.roll) < 0.05f ? 0.0f : a.roll);
+  else d.print("L/R   ---");
+  d.setTextSize(1);
+  d.setCursor(6, 167);
+  d.printf("%-20s", stale ? "No IMU data" : !valid ? "Keep still for 0.5s" :
+                      pan.autoZeroed() ? "AUTO ZERO" : "");
+  d.setCursor(6, 197);
+  d.print("A  Set zero");
+  d.setCursor(6, 213);
+  d.print("B  Exit");
+  d.endWrite();
+
+  if (!valid) return;
+  JsonDocument doc;
+  doc["event"] = "tilt";
+  doc["tilt"] = (int)lroundf(a.tilt);
+  doc["pitch"] = (int)lroundf(a.pitch);
+  doc["roll"] = (int)lroundf(a.roll);
+  if (pan.autoZeroed()) doc["autoZero"] = true;
+  send(doc);
 }
 
 static void sendBattery() {
@@ -87,6 +146,7 @@ static void drawScreen() {
     d.setTextColor(TFT_YELLOW, TFT_BLACK);
     d.printf("BLE waiting   \n");
   }
+  d.print("B  Tilt");
   d.endWrite();
 }
 
@@ -99,6 +159,12 @@ void setup() {
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(device_id, sizeof(device_id), "%02X:%02X:%02X:%02X:%02X:%02X",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+  // この個体を 8 方向で静止させたログから、加速度の球の中心を最小二乗で推定。
+  // フライパンの傾きだけで補正し、他の個体や振り・つまみの入力には適用しない。
+  if (strcmp(device_id, "AC:27:6E:D3:5C:3C") == 0) {
+    accel_bias = {-0.02357f, -0.00082f, -0.00157f};
+  }
 
   M5.Display.setRotation(0);  // 縦向き。USB が下
   M5.Display.fillScreen(TFT_BLACK);
@@ -120,42 +186,62 @@ void loop() {
   M5.update();
   uint32_t now = millis();
 
-  if (M5.BtnA.wasClicked()) {
+  if (M5.BtnB.wasClicked()) setScreen(screen == Screen::Normal ? Screen::Tilt : Screen::Normal);
+  if (screen == Screen::Tilt) {
+    if (M5.BtnA.wasClicked() && now - last_tilt_ms < 250) pan.setZero();
+  } else if (M5.BtnA.wasClicked()) {
     shake_count = 0;
     last_intensity = 0;
   }
-  if (M5.BtnA.wasHold() && knob.valid()) {
+  if (screen == Screen::Normal && M5.BtnA.wasHold() && knob.valid()) {
     knob.setZero();
     prefs.putFloat("knob_zero", knob.zero());
   }
 
   while (Serial.available()) {
-    if (Serial.read() == 'r') raw_mode = !raw_mode;
+    int cmd = Serial.read();
+    if (cmd == 'r') raw_mode = !raw_mode;
+    if (cmd == 'v') log_imu = !log_imu;
+    if (cmd == 't') setScreen(Screen::Tilt);
+    if (cmd == 'q') setScreen(Screen::Normal);
   }
 
-  if (M5.Imu.update()) {
+  auto sensors = M5.Imu.update();
+  if (sensors) {
     auto data = M5.Imu.getImuData();
     auto& a = data.accel;
-    Shake found;
-    bool hit = shake.update(a.x, a.y, a.z, now, found);
-    if (raw_mode) {
-      Serial.printf("raw,%lu,%.3f,%.3f,%.3f,%.1f\n", (unsigned long)now, a.x, a.y, a.z, shake.tilt());
+    if (screen == Screen::Tilt && (sensors & m5::IMU_Class::sensor_mask_accel)) {
+      auto& w = data.gyro;
+      last_tilt_ms = now;
+      pan.update(data.usec, a.x - accel_bias.x, a.y - accel_bias.y, a.z - accel_bias.z,
+                 w.x, w.y, w.z);
+      if (log_imu) {
+        Serial.printf("imu,%lu,%.6f,%.6f,%.6f,%.3f,%.3f,%.3f\n",
+                      (unsigned long)data.usec, a.x, a.y, a.z, w.x, w.y, w.z);
+      }
     }
-    if (knob.update(a.x, a.y, a.z)) {
-      JsonDocument doc;
-      doc["event"] = "knob";
-      doc["level"] = knob.level();
-      doc["angle"] = (int)lroundf(knob.angle());
-      send(doc);
-    }
-    if (hit) {
-      shake_count++;
-      last_intensity = found.intensity;
-      JsonDocument doc;
-      doc["event"] = "shake";
-      doc["intensity"] = roundf(found.intensity * 100) / 100;
-      doc["tilt"] = (int)lroundf(found.tilt);
-      send(doc);
+    if (screen != Screen::Tilt) {
+      Shake found;
+      bool hit = shake.update(a.x, a.y, a.z, now, found);
+      if (raw_mode) {
+        Serial.printf("raw,%lu,%.3f,%.3f,%.3f,%.1f\n", (unsigned long)now, a.x, a.y, a.z, shake.tilt());
+      }
+      if (knob.update(a.x, a.y, a.z)) {
+        JsonDocument doc;
+        doc["event"] = "knob";
+        doc["level"] = knob.level();
+        doc["angle"] = (int)lroundf(knob.angle());
+        send(doc);
+      }
+      if (hit) {
+        shake_count++;
+        last_intensity = found.intensity;
+        JsonDocument doc;
+        doc["event"] = "shake";
+        doc["intensity"] = roundf(found.intensity * 100) / 100;
+        doc["tilt"] = (int)lroundf(found.tilt);
+        send(doc);
+      }
     }
   }
 
@@ -168,6 +254,7 @@ void loop() {
   static uint32_t last_screen = 0;
   if (now - last_screen >= SCREEN_INTERVAL_MS) {
     last_screen = now;
-    drawScreen();
+    if (screen == Screen::Tilt) showTilt(now);
+    else drawScreen();
   }
 }
