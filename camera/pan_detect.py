@@ -108,9 +108,97 @@ def covered(box, boxes):
     return False
 
 
+# 手や野菜が中に入っても、フライパンのふちの内側には黒い帯が残る。
+_DIRECTIONS = np.arange(48) * (2 * np.pi / 48)
+_UNIT_CIRCLE = np.stack((np.cos(_DIRECTIONS), np.sin(_DIRECTIONS)))
+
+
+def dark_rim(hsv, pan):
+    """縮小した元映像で、ふちの黒い帯と、その外の明るさの差を調べる。"""
+    h, w = hsv.shape[:2]
+    t = np.deg2rad(pan.angle)
+    c, s = np.cos(t), np.sin(t)
+    axes = np.array(pan.axes)[:, None] * (SCALE / 2)
+    rays = np.array([[c, -s], [s, c]]) @ (axes * _UNIT_CIRCLE)
+    radii = np.array([0.80, 0.88, 0.94, 1.10, 1.18])
+    points = np.array(pan.center)[:, None, None] * SCALE + rays[:, None, :] * radii[None, :, None]
+    x, y = np.rint(points).astype(np.int32)
+    valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+    visible = valid[2]
+    if visible.sum() < 24:
+        return False
+    pixels = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+    v = pixels[..., 2].astype(np.float32)
+    # 極端に暗いときは彩度が安定しないので、色の強さをチャンネル差に戻す。
+    spread = pixels[..., 1] * v / 255
+    black = (v[:3] < 115) & (spread[:3] < 38) & valid[:3]
+    band = (black.sum(axis=0) >= 2) & visible
+    if band.sum() < 0.58 * visible.sum():
+        return False
+    outside = np.where(valid[3:], v[3:], -1).max(axis=0)
+    contrast = outside - np.median(v[:3], axis=0)
+    return np.count_nonzero(band & (contrast >= 20)) >= 0.38 * visible.sum()
+
+
+def same_pan(a, b):
+    """中心が急に飛んだり、直径が別物になったりしたら再確認する。"""
+    return (np.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < max(a.axes) * 0.45
+            and 0.68 < max(b.axes) / max(a.axes) < 1.47)
+
+
+# 前の楕円の各方向で黒→明の境界を探す。外周の一部が手や柄に隠れても、
+# 残りの点で中心と長径・短径を測り直せる。中の具材を位置の基準にしない。
+_TRACK_ANGLES = np.arange(80) * (2 * np.pi / 80)
+_TRACK_UNIT = np.stack((np.cos(_TRACK_ANGLES), np.sin(_TRACK_ANGLES)))
+_RADII = np.linspace(0.54, 1.46, 61, dtype=np.float32)
+
+
+def track_rim(hsv, prev):
+    """直前のふちの近くを探し、十分な範囲で確認できなければ全体探索に戻す。"""
+    h, w = hsv.shape[:2]
+    theta = np.deg2rad(prev.angle)
+    c, s = np.cos(theta), np.sin(theta)
+    directions = np.array([[c, -s], [s, c]]) @ (_TRACK_UNIT * (np.array(prev.axes)[:, None] * SCALE / 2))
+    points = np.array(prev.center)[:, None, None] * SCALE + directions[:, None, :] * _RADII[None, :, None]
+    x, y = np.rint(points).astype(np.int32)
+    valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+    pix = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+    value = pix[:, :, 2].astype(np.float32)
+    dark = (value < 115) & (value * pix[:, :, 1] < 38 * 255) & valid
+    # 輪郭直前の帯が黒いことを要求。ふちの反射や影があっても前後を平均する。
+    inside = dark[:-5] & dark[1:-4] & dark[2:-3]
+    contrast = (value[4:-1] + value[5:] - value[1:-4] - value[2:-3]) * 0.5
+    scores = np.where(inside & valid[5:] & (contrast >= 22),
+                      contrast - 42 * np.abs(_RADII[3:-2, None] - 1), -np.inf)
+    cols = np.flatnonzero(np.isfinite(scores.max(axis=0)))
+    if len(cols) < 32:
+        return None
+    rows = np.argmax(scores[:, cols], axis=0) + 3
+    edge = (points[:, rows, cols] + points[:, rows - 1, cols]).T.astype(np.float32) * 0.5
+    # ふちより内側の野菜や柄の先端を外れ値として捨てる。
+    good = np.ones(len(edge), dtype=bool)
+    for tolerance in (0.135, 0.075, 0.05):
+        (cx, cy), (a, b), angle = fit = cv2.fitEllipse(edge[good])
+        if not (a > 0 and b > 0 and np.isfinite([cx, cy, a, b, angle]).all()):
+            return None
+        good = np.abs(ellipse_radius(fit, edge) - 1) < tolerance
+        if good.sum() < 32:
+            return None
+    # 一方向の弧だけに合わせた楕円は中心が不安定。
+    if np.unique(cols[good] // 10).size < 5:
+        return None
+    result = Pan((cx / SCALE, cy / SCALE), (a / SCALE, b / SCALE), angle, float(good.sum()/len(_TRACK_ANGLES)))
+    ratios = np.sort(result.axes) / np.sort(prev.axes)
+    if np.any((ratios < 0.80) | (ratios > 1.24)) or not same_pan(prev, result):
+        return None
+    if not dark_rim(hsv, result):
+        return None
+    return result
+
+
 class PanFinder:
     def __init__(self, dark_value=None, max_saturation=256, min_area=0.01, max_area=0.45,
-                 min_fill=0.72, min_roundness=0.3, hold_seconds=0.5, smooth=0.5, robust=False):
+                 min_fill=0.72, min_roundness=0.3, hold_seconds=0.5, smooth=0.5, robust=False, check_rim=False):
         """
         dark_value     : これより暗ければ「黒い」（0〜255）。None なら、映像ごとに明るさを 2 つの組に分けて決める（大津の方法）。
                          照明やカメラの明るさ合わせで、フライパンの内側が 60 にも 120 にもなるため（12-01 に見た）
@@ -120,9 +208,14 @@ class PanFinder:
         min_roundness  : 短い径 ÷ 長い径（ななめから見ると細くなる）
         hold_seconds   : 一瞬見えなくなっても、この秒数は前の位置を出す（手で隠れたときなど）
         smooth         : 位置のゆれをおさえる強さ（0 = そのまま、1 に近いほどゆっくり）
+        check_rim      : 同期用。黒いふちを確かめ、新しい候補だけ3回続けて確認する。
         robust         : 持ち手やまわりの黒い所（床など）がくっついた形からも、ふちの点を選んでだ円を合わせる（_robust_candidates）。
                          コンロのカメラ用（12-15）。人の黒い服がよく写るカメラ（電子レンジ・真横）では、服をまちがえたので使わない
         """
+        self.check_rim = check_rim
+        self._pending = None
+        self._pending_at = 0.0
+        self._hits = 0
         self.robust = robust
         self._robust_rest_until = 0.0
         self.dark_value = dark_value
@@ -141,7 +234,25 @@ class PanFinder:
         """exclude：学習モデルが野菜・包丁として見つけた枠 [(x1, y1, x2, y2), ...]（画素）。その物をフライパンとまちがえない"""
         import time
         now = time.time() if now is None else now
-        found = self.find(frame, region, exclude=exclude, prefer=self.last)
+        prior = self.last if self.last is not None and now - self.last_time <= self.hold_seconds else None
+        if self.check_rim and prior is None and now - self._pending_at <= 0.25:
+            prior = self._pending
+        found = self.find(frame, region, exclude=exclude, prefer=prior)
+        if self.check_rim:
+            # 初回と飛び移りだけ連続3枚で確定。見失い中の保持フレームは数えない。
+            if found is None or (self.last is not None and now - self.last_time < self.hold_seconds
+                                 and same_pan(self.last, found)):
+                self._pending, self._hits = None, 0
+            else:
+                if self._pending is None or now - self._pending_at > 0.25 or not same_pan(self._pending, found):
+                    self._hits = 0
+                self._pending, self._pending_at = found, now
+                self._hits += 1
+                if self._hits < 3:
+                    found = None
+                else:
+                    self._pending, self._hits = None, 0
+                    self.last = None
         if found is None:
             if self.last is not None and now - self.last_time < self.hold_seconds:
                 return self.last
@@ -160,6 +271,15 @@ class PanFinder:
         """1 枚の映像から探す（ゆれをおさえない）。exclude：外す物の枠。prefer：前に見つけたフライパン（その近くを優先）"""
         small = cv2.resize(frame, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_AREA)
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        if self.check_rim and prefer is not None and region is None:
+            tracked = track_rim(hsv, prefer)
+            if tracked is not None:
+                cx, cy = tracked.center
+                r = max(tracked.axes) / 2
+                area = np.pi * tracked.axes[0] * tracked.axes[1] / (4 * frame.shape[0] * frame.shape[1])
+                if (self.min_area <= area <= self.max_area and min(tracked.axes) / (2*r) >= self.min_roundness
+                        and not (exclude and covered((cx-r, cy-r, cx+r, cy+r), exclude))):
+                    return tracked
         limit = np.full(hsv.shape[:2], 255, np.uint8)
         if region is not None and len(region) >= 3:
             limit[:] = 0
@@ -171,9 +291,18 @@ class PanFinder:
         # 「黒い」の境目を何通りか試して、いちばんだ円らしく見えたものを使う
         # （照明やカメラの明るさ合わせで、フライパンの内側が 60 にも 120 にもなる。12-01 に見た）
         levels = [self.dark_value] if self.dark_value is not None else DARK_LEVELS
-        masks = [((hsv[..., 2] < level) & (hsv[..., 1] < self.max_saturation) & (limit > 0)).astype(np.uint8) * 255
+        eligible = (hsv[..., 1] < self.max_saturation) & (limit > 0)
+        if self.check_rim:
+            # 暗い手が柄につながっても、輪郭を合わせる前に色の強い部分を外す。
+            eligible &= hsv[..., 1].astype(np.uint16) * hsv[..., 2] < 45 * 255
+        masks = [((hsv[..., 2] < level) & eligible).astype(np.uint8) * 255
                  for level in levels]
-        best = self._choose([c for mask in masks for c in self._candidates(mask)], area_total, exclude, prefer)
+        def choose(candidates):
+            if self.check_rim:
+                candidates = (candidate for candidate in candidates if dark_rim(hsv, candidate[0]))
+            return self._choose(candidates, area_total, exclude, prefer)
+
+        best = choose(c for mask in masks for c in self._candidates(mask))
         if best is None and self.robust:
             # ふつうのやり方で見つからないときだけ（時間がかかるため。1 枚 16〜90 ms）。
             # robust でも見つからなかったら、ROBUST_REST 秒は robust を休む（フライパンが台にないとき、毎回 90 ms かかり、
@@ -181,7 +310,7 @@ class PanFinder:
             import time
             now = time.time()
             if now >= self._robust_rest_until:
-                best = self._choose([c for mask in masks for c in self._robust_candidates(mask)], area_total, exclude, prefer)
+                best = choose(c for mask in masks for c in self._robust_candidates(mask))
                 if best is None:
                     self._robust_rest_until = now + ROBUST_REST
         return best
@@ -301,7 +430,8 @@ class PanFinder:
             inside = np.zeros_like(mask)
             cv2.ellipse(inside, best, 255, -1)
             dark = cv2.countNonZero(cv2.bitwise_and(inside, mask)) / max(1, cv2.countNonZero(inside))
-            if cover < ROBUST_COVER or dark < ROBUST_DARK:
+            # 黒いふちを独立に確かめるモードでは、中の野菜で黒い面積が減っても許す。
+            if cover < ROBUST_COVER or dark < (0.52 if self.check_rim else ROBUST_DARK):
                 continue
             pan = Pan(center=(cx / SCALE, cy / SCALE), axes=(a / SCALE, b / SCALE), angle=angle, score=float(cover))
             box = ((cx - major / 2) / SCALE, (cy - major / 2) / SCALE, (cx + major / 2) / SCALE, (cy + major / 2) / SCALE)
