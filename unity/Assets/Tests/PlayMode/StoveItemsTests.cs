@@ -37,6 +37,51 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator TrackedVegetablesFollowMovingPanAndKeepIdentity()
+        {
+            var router = routerObject.GetComponent<EventRouter>();
+            var camera = new LocalEventSender("server", router);
+            var obj = new GameObject("Pan");
+            obj.SetActive(false);
+            obj.transform.position = KitchenLayout.PanRestBottomCenter;
+            var pan = obj.AddComponent<PanView>();
+            TestFields.Set(pan, "router", router);
+            obj.SetActive(true);
+            try
+            {
+                var center = new SeenItem { Item = "pan", X = 0.5f, Y = 0.52f };
+                var a = new SeenItem { Item = "pepper", X = 0.4f, Y = 0.52f, TrackId = 1, InPan = true };
+                var b = new SeenItem { Item = "pepper", X = 0.6f, Y = 0.52f, TrackId = 2, InPan = true };
+                camera.Items("stove", center, a, b);
+                yield return null;
+                Assert.AreEqual(2, view.VisibleCount);
+                var left = view.Visible("pepper")[0];
+                var right = view.Visible("pepper")[1];
+                float x0 = pan.transform.position.x;
+                for (int i = 0; i < 15; i++)
+                {
+                    center.X = 0.8f;
+                    a.X = 0.7f;
+                    b.X = 0.9f;
+                    camera.Items("stove", b, center, a);
+                    yield return new WaitForFixedUpdate();
+                    yield return null;
+                    Assert.AreEqual(-0.023f, left.position.x - pan.transform.position.x, 0.002f);
+                    Assert.AreEqual(0.023f, right.position.x - pan.transform.position.x, 0.002f);
+                }
+                Assert.Greater(pan.transform.position.x, x0 + 0.005f);
+                camera.Items("stove", center, b);
+                yield return null;
+                Assert.AreEqual(1, view.VisibleCount);
+                Assert.AreSame(right, view.Visible("pepper")[0]);
+                camera.Items("stove");
+                yield return null;
+                Assert.AreEqual(0, view.VisibleCount);
+            }
+            finally { Object.Destroy(obj); }
+        }
+
+        [UnityTest]
         public IEnumerator itemsで_ピーマンとブロッコリーがコンロの上の位置に出る()
         {
             sender.Items("stove",
@@ -55,7 +100,8 @@ namespace Omamagoto.Tests
         public IEnumerator itemsの向きrotで_上から見た向きが回る_向きが来なければそのまま()
         {
             // 12-15：カメラの角度は左回り（台の x 右 → y 奥）、Unity の Y 回転は右回り。rot 90 → Y −90
-            for (int i = 0; i < 30; i++)
+            // 回転は秒単位で補間する。高速なバッチ実行では 30 フレームでも 0.02 秒に満たない。
+            for (float elapsed = 0; elapsed < 0.6f; elapsed += Time.deltaTime)
             {
                 sender.Items("microwave_front", new SeenItem { Item = "carrot", X = 0.5f, Y = 0.5f, Rotation = 90 });
                 yield return null;
