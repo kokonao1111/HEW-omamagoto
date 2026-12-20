@@ -1,5 +1,5 @@
 #!/bin/sh
-# 振り判定・つまみ判定・傾きのテストを Mac 上で実行する（実機は要らない）
+# 振り判定・つまみ判定・傾き・高さ推定のテストを Mac 上で実行する（実機は要らない）
 #   sh device/host_test/run.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,3 +19,6 @@ echo "== つまみ判定"
 echo "== フライパンの傾き"
 "$cxx" -std=c++17 -Wall -I"$src" "$here/tilt_test.cpp" "$src/tilt.cpp" -o "$out/tilt_test"
 "$out/tilt_test"
+echo "== 高さ推定"
+"$cxx" -std=c++17 -Wall -I"$src" "$here/height_test.cpp" "$src/height.cpp" -o "$out/height_test"
+"$out/height_test"
