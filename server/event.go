@@ -182,6 +182,9 @@ type SeenItem struct {
 	X    float64  `json:"x"`
 	Y    float64  `json:"y"`
 	Rot  *float64 `json:"rot,omitempty"`
+	// コンロカメラの個体番号。0 は従来の番号なし。InPan は同じ一覧の pan が基準。
+	TrackID uint32 `json:"trackId,omitempty"`
+	InPan   bool   `json:"inPan,omitempty"`
 }
 
 func ParseCameraMessage(line string) (CameraMessage, error) {
@@ -382,14 +385,16 @@ func eventJSON(ev ServerEvent) any {
 		}{"swing", e.Item}
 	case ItemsOut:
 		type item struct {
-			Item string  `json:"item"`
-			X    jFloat  `json:"x"`
-			Y    jFloat  `json:"y"`
-			Rot  *jFloat `json:"rot,omitempty"` // 向き（わかる物だけ。12-15）
+			Item    string  `json:"item"`
+			X       jFloat  `json:"x"`
+			Y       jFloat  `json:"y"`
+			Rot     *jFloat `json:"rot,omitempty"` // 向き（わかる物だけ。12-15）
+			TrackID uint32  `json:"trackId,omitempty"`
+			InPan   bool    `json:"inPan,omitempty"`
 		}
 		items := make([]item, 0, len(e.Items)) // 何も見えていないときも [] にする（null にしない）
 		for _, it := range e.Items {
-			items = append(items, item{it.Item, jFloat(it.X), jFloat(it.Y), one(it.Rot)})
+			items = append(items, item{it.Item, jFloat(it.X), jFloat(it.Y), one(it.Rot), it.TrackID, it.InPan})
 		}
 		return struct {
 			Event string `json:"event"`

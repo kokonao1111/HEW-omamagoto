@@ -12,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from detect import Det
 from pair_pan import supplement
 from pan_detect import Pan
+from pan_sync import PanTracker
 from pan_yolo import YoloPanFinder, resolve_pan_model
+from veg_watch import StoveMapping, pan_offset_uv
 
 
 class PanYoloTests(unittest.TestCase):
@@ -53,6 +55,19 @@ class PanYoloTests(unittest.TestCase):
         self.assertTrue(self.finder.held)
         self.assertIsNone(self.finder(self.frame, now=1.4))
         self.assertFalse(self.finder.held)
+
+    def test_same_frame_vegetables_and_one_pan(self):
+        self.model.return_value = [Det("pan", .6, 0, 0, 90, 80), self.box]
+        mapping = StoveMapping((640, 480), self.folder / 'stove.json')
+        tracker = PanTracker()
+        veg = [Det("eggplant", .9, 215, 200, 315, 280), Det("onion", .9, 335, 200, 425, 280)]
+        for now in [1., 1.05]:
+            pan = self.finder(self.frame, now=now)
+            _, _, sent = tracker.update(self.frame, veg, pan, mapping, pan_offset_uv, now)
+        self.assertEqual([item["item"] for item in sent], ["eggplant", "onion", "pan"])
+        self.assertTrue(all(item.get("inPan") for item in sent[:2]))
+        self.assertEqual(pan.center, (320, 240))
+        self.assertEqual(pan.axes, (320, 240))
 
     def test_empty_dark_pan_mistaken_for_eggplant(self):
         self.frame.fill(40)

@@ -16,6 +16,7 @@
 
 使い方（Windows）:
   .venv\\Scripts\\python camera\\veg_watch.py --camera 2
+  .venv\\Scripts\\python camera\\veg_watch.py --camera 0 --pan-sync  # サーバーと組み合わせて 1 台で追う
 
 キー（窓で押す）:
   o : 向きを 90 度回す   m : 裏返す
@@ -25,6 +26,7 @@
   q : 終わる
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import platform
 import queue
@@ -42,6 +44,9 @@ from door_watch import draw_text_lines  # noqa: E402
 import util  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
+from pan_yolo import YoloPanFinder, resolve_pan_model  # noqa: E402
+from pan_sync import PanTracker  # noqa: E402
+from pair_pan import supplement  # noqa: E402
 from camera_source import open_or_exit  # noqa: E402
 from color_check import Steady, keep_right_colors  # noqa: E402
 from veg_orient import SteadyAngle, carrot_angle_sure  # noqa: E402
@@ -77,6 +82,12 @@ def pan_relative_uv(point, pan, mapping):
     コンロの 4 隅がずれていても（カメラを置き直した など）、フライパンの中の野菜は画面でもフライパンの中に出る。
     向き（映像の右・下が、コンロのどちらか）だけは、今の mapping（向き・4 隅）から決める
     """
+    du, dv = pan_offset_uv(point, pan, mapping)
+    return PAN_CENTER[0] + du, PAN_CENTER[1] + dv
+
+
+def pan_offset_uv(point, pan, mapping):
+    """フライパン中心からの相対位置。台の向きに合わせ、単位をコンロの u, v にそろえる。"""
     cx, cy = pan.center
     t = np.deg2rad(pan.angle)
     dx, dy = point[0] - cx, point[1] - cy
@@ -95,12 +106,12 @@ def pan_relative_uv(point, pan, mapping):
     left, _, right = np.linalg.svd(jacobian)
     turn = left @ right
     ox, oy = turn @ np.array([nx, ny]) * PAN_RADIUS
-    u = (STOVE_WIDTH / 2 + ox) / STOVE_WIDTH
-    v = (STOVE_Y + STOVE_DEPTH / 2 + oy) / (STOVE_Y + STOVE_DEPTH)
-    return float(u), float(v)
+    return float(ox / STOVE_WIDTH), float(oy / (STOVE_Y + STOVE_DEPTH))
+
+
 COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255), "lettuce": (120, 255, 160)}
 KITCHEN_MODEL = ROOT / "models" / "kitchen.onnx"  # 包丁と野菜を 1 つで見るモデル（2026-12-01）。あればこれを使う
-NOT_ITEMS = {"knife", "包丁", "野菜"}  # 野菜でないクラス（items に入れない）
+NOT_ITEMS = {"pan", "knife", "包丁", "野菜"}  # 野菜でないクラス（items に入れない）
 DISPLAY_SCALE = 0.6
 
 
@@ -110,14 +121,17 @@ class StoveMapping:
     4 隅をクリックしてあればその四角を、なければ映像全体を天板とし、向き（orientation）で回す・裏返す。
     4 隅を決めたときの映像を覚えておき、カメラが動いたら 4 隅を自動でずらす（follow_camera）"""
 
-    def __init__(self, frame_size):
+    def __init__(self, frame_size, local_config=None):
         self.width, self.height = frame_size
+        self.config_path = local_config or CONFIG_PATH
+        self.reference_path = (local_config.with_name(local_config.stem + "_reference.png")
+                               if local_config else REFERENCE_PATH)
         # 4 すみでかこんだ本物のコンロの、台の上の 4 すみ（mm。左手前・右手前・右奥・左奥）。センターの位置合わせ（k）から（12-15）
-        self.real_mm = load_real_stove_mm()
+        self.real_mm = None if local_config else load_real_stove_mm()
         self._unit_to_mm = None
         if self.real_mm is not None:
             self._unit_to_mm = cv2.getPerspectiveTransform(np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]), np.float32(self.real_mm))
-        self.orientation = 0  # 0〜7（4 通りの回転 × 裏返すかどうか）
+        self.orientation = 1 if local_config else 0  # 0〜7（4 通りの回転 × 裏返すかどうか）
         self.reference_corners = None  # 4 隅を決めたときの [左手前, 右手前, 右奥, 左奥]（画素）
         self.corners = None  # 今のカメラの向きでの 4 隅（reference_corners をカメラのずれの分だけずらしたもの）
         self.anchor = None  # この位置（合わせる前の u, v）を、フライパンの真ん中に合わせる
@@ -140,8 +154,8 @@ class StoveMapping:
             self.corners = transform_points(self.reference_corners, transform)
 
     def _remember_reference(self, frame):
-        REFERENCE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(REFERENCE_PATH), frame)
+        self.reference_path.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(self.reference_path), frame)
         self.alignment.set_reference(frame)
         self.has_reference = True
 
@@ -223,18 +237,18 @@ class StoveMapping:
         self.save()
 
     def save(self):
-        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
         data = {"orientation": self.orientation, "corners": self.reference_corners, "anchor": self.anchor}
-        CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.config_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def load(self):
-        if CONFIG_PATH.exists():
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if self.config_path.exists():
+            data = json.loads(self.config_path.read_text(encoding="utf-8"))
             self.orientation = data.get("orientation", 0)
             self.reference_corners = self.corners = data.get("corners")
             self.anchor = data.get("anchor")
-        if REFERENCE_PATH.exists() and self.reference_corners is not None:
-            self.alignment.set_reference(cv2.imread(str(REFERENCE_PATH)))
+        if self.reference_path.exists() and self.reference_corners is not None:
+            self.alignment.set_reference(cv2.imread(str(self.reference_path)))
             self.has_reference = True
 
 
@@ -269,13 +283,14 @@ def bend(value, source, target):
     return target + (value - source) / (1 - source) * (1 - target)
 
 
-def best_per_kind(detections, per_kind):
+def best_per_kind(detections, per_kind, *, multi=False):
     """野菜の種類ごとに、いちばん自信のある物から per_kind 個だけ残す。
     同じ所が 2 つの種類に見えたとき（ピーマンの上にブロッコリーの枠が重なる など）は、自信の高いほうだけ残す"""
     kept = []
     for d in sorted(detections, key=lambda d: d.conf, reverse=True):
         same_kind = sum(1 for k in kept if k.cls == d.cls)
-        if same_kind >= per_kind or any(overlap(d, k) > 0.5 for k in kept):
+        # 重なっていても中心の離れた野菜は別の物。ほぼ同じ枠の二重検出だけを捨てる。
+        if (per_kind and same_kind >= per_kind) or any(overlap(d, k) > (0.85 if multi else 0.5) for k in kept):
             continue
         kept.append(d)
     return kept
@@ -334,10 +349,19 @@ class FrameGrabber:
         self.number = 0  # 何枚目か（新しい映像が来たかを見分ける）
         self.lock = threading.Lock()
         self.new_frame = threading.Event()
-        threading.Thread(target=self._run, daemon=True).start()
+        self.stopping = threading.Event()
+        self.worker = threading.Thread(target=self._run, daemon=True)
+        self.worker.start()
+
+    def close(self):
+        # 読み取り中に別スレッドから release すると DirectShow が落ちることがある。
+        self.stopping.set()
+        self.worker.join(timeout=2)
+        if not self.worker.is_alive():
+            self.cap.release()
 
     def _run(self):
-        while True:
+        while not self.stopping.is_set():
             ok, frame = self.cap.read()
             if not ok:
                 time.sleep(0.005)
@@ -349,7 +373,11 @@ class FrameGrabber:
 
     def next(self, last_number):
         """last_number より新しい映像が来るまで待って、(映像, 何枚目か) を返す"""
+        deadline = time.monotonic() + 5
         while True:
+            if time.monotonic() > deadline or not self.worker.is_alive():
+                self.close()
+                raise SystemExit("カメラから映像が届きません。接続と使用中のアプリを確認してください。")
             with self.lock:
                 if self.number != last_number and self.frame is not None:
                     return self.frame, self.number
@@ -387,11 +415,11 @@ def follow_status(mapping):
     return f"コンロの 4 隅：合わせられない（目印 {mapping.alignment.matches} 点。前の位置のまま）"
 
 
-def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=None, seen=()):
+def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=None, seen=(), pan_mode="OpenCV"):
     view = frame.copy()
     corners = mapping.corner_pixels()
     cv2.polylines(view, [np.int32(corners)], True, (0, 200, 255), 2)
-    PanFinder.draw(view, pan)
+    PanFinder.draw(view, pan, color=(100, 235, 105) if pan_mode == "YOLO" else (0, 140, 255))
     cv2.circle(view, corners[0], 14, (0, 0, 255), 3)  # 左手前の角
     # Unity へ送らない物（包丁・コンロのあたりの外の野菜）も、見つけた物は細い枠で出す（12-15）
     for d in seen:
@@ -401,9 +429,14 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
         cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 1)
         cv2.putText(view, f"{d.cls} {d.conf:.2f}", (int(d.x1), max(20, int(d.y1) - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
     for d, item in zip(detections, items):
+        label = f"#{item['trackId']} " if 'trackId' in item else ""
+        if item.get("inPan"):
+            label += "IN "
+            cv2.line(view, tuple(map(int, pan.center)), tuple(map(int, d.center)), (60, 210, 255), 2)
         color = COLORS.get(d.cls, (255, 255, 255))
         cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 3)
-        cv2.putText(view, f"{d.cls} {d.conf:.2f} ({item['x']:.2f},{item['y']:.2f})", (int(d.x1), max(20, int(d.y1) - 8)),
+        score = f"{d.conf:.2f}" if d.conf else "color"
+        cv2.putText(view, f"{d.cls} {label}{score} ({item['x']:.2f},{item['y']:.2f})", (int(d.x1), max(20, int(d.y1) - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
     for point in clicks:
         cv2.circle(view, tuple(point), 8, (255, 0, 255), -1)
@@ -413,7 +446,7 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
     else:
         guide = "o: 回す  m: 裏返す  p: 今の野菜の所をフライパンの真ん中に  c: 4 隅をクリック  r: 映像全体  q: 終わる"
     lines = [
-        f"見えている野菜: {len(items)} 個   フライパン: {'見えている' if pan else '見えない'}   1 秒に {fps:.0f} 回   Unity へ: {'つながっている' if sender.connected else 'つながっていない（先に door_watch.py を）'}",
+        f"見えている野菜: {len(items)} 個   フライパン ({pan_mode}): {'見えている' if pan else '見えない'}   1 秒に {fps:.0f} 回   Unity へ: {'つながっている' if sender.connected else 'サーバーを待っています'}",
         follow_status(mapping),
         guide,
     ]
@@ -431,28 +464,64 @@ def main():
     ap.add_argument("--no-pan-anchor", action="store_true", help="（前の指定。今はこれがふつう）")
     ap.add_argument("--model", default=str(KITCHEN_MODEL if KITCHEN_MODEL.exists() else ROOT / "models" / "test_green.onnx"))
     ap.add_argument("--conf", type=float, default=0.4)
-    ap.add_argument("--per-kind", type=int, default=1, help="野菜の種類ごとに出す数（いちばん自信のある物から）。はじめはピーマン 1 つ・ブロッコリー 1 つ")
+    ap.add_argument("--pan-sync", action="store_true", help="フライパンと複数の野菜を同時に追う。初回は映像全体、画像の自動保存なし")
+    ap.add_argument("--pan-model", help="本体専用ONNXのパス。--pan-sync は最新の pan_日時.onnx を自動選択。opencv で従来方式")
+    ap.add_argument("--pan-conf", type=float, default=0.4, help="フライパン専用YOLOの信頼度の下限")
+    ap.add_argument("--calib", type=Path, help="--pan-sync 用にこのカメラだけの設定を保存する場所")
+    ap.add_argument("--per-kind", type=int, help="種類ごとの上限（0 は制限なし。通常 1、--pan-sync では 0）")
     ap.add_argument("--server", default="ws://localhost:9000/camera")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args()
+    if not 0 < args.pan_conf <= 1:
+        ap.error("--pan-conf は 0 より大きく 1 以下")
+    if args.per_kind is None:
+        args.per_kind = 0 if args.pan_sync else 1
+    if args.per_kind < 0:
+        ap.error("--per-kind は 0 以上")
+    if args.calib and not args.pan_sync:
+        ap.error("--calib は --pan-sync で使います")
+    if args.pan_sync and args.pan_anchor:
+        ap.error("--pan-anchor は固定中心用です。--pan-sync だけを指定してください")
     # Unity を見ているあいだ Windows が省エネで遅くしないように（センターが 1 秒に 7 回まで落ちた。12-15）
     from win_fast import keep_fast
     keep_fast()
     util.no_power_throttling()  # 窓が前に出ていなくても、おそくしない
 
-    cap = open_camera(args.camera, args.width, args.height)
-    detector = OnnxDetector(args.model, args.conf)
+    pan_path = resolve_pan_model(ROOT / "models", args.pan_model, args.pan_sync)
+    detector = OnnxDetector(args.model, args.conf, cpu_threads=4 if pan_path else None)
     print("学習モデル:", list(detector.names.values()), detector.device)
-    mapping = StoveMapping((args.width, args.height))
+    if pan_path is not None:
+        pan_finder = YoloPanFinder.load(pan_path, args.pan_conf)
+        print("フライパン専用YOLO:", pan_path.name, pan_finder.detector.device, flush=True)
+    else:
+        pan_finder = PanFinder(robust=True, smooth=0 if args.pan_sync else 0.5,
+                               hold_seconds=0.25 if args.pan_sync else 0.5, check_rim=args.pan_sync,
+                               min_area=0.035 if args.pan_sync else 0.01)
+        print("フライパン: OpenCV", flush=True)
+    cap = open_camera(args.camera, args.width, args.height)
+    config = None
+    if args.pan_sync:
+        from camera_source import source_name
+        config = args.calib or SNAPSHOT_PATH.parent / f"stove_cam{source_name(args.camera)}.json"
+    mapping = StoveMapping((int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width,
+                            int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height), config)
+    tracker = PanTracker() if args.pan_sync else None
+    pair_mode = tracker is not None and set(detector.names.values()) == {"eggplant", "onion"}
     carrot_steady = SteadyAngle()  # にんじんの向きをならす（センターと同じ。12-15）
     carrot_seen_at = 0.0
-    pan_finder = PanFinder(robust=True)  # 黒いフライパンを、色と形で見つける（学習モデルにはまだない。2026-12-01）。robust：持ち手が黒い床につながっても見つける（12-15）
     steady = Steady(frames=2)  # 野菜は、続けて 2 回見えたときだけ使う（一瞬だけのまちがいを捨てる）
     sender = CameraSender(args.server)
 
     window = f"vegetable camera {args.camera}"
     cv2.namedWindow(window)
+    if tracker and platform.system() == "Windows":
+        # 前の起動で最小化されていても、映像の表示領域を作り直す。
+        import ctypes
+        user = ctypes.windll.user32
+        hwnd = user.FindWindowW(None, window)
+        if hwnd:
+            user.ShowWindow(hwnd, 9)
     clicks = []
     clicking = {"on": False}  # c を押して、4 隅をクリックしている途中か
 
@@ -468,6 +537,7 @@ def main():
     last_snapshot = last_follow = 0.0
     latest = {"frame": None}
     grabber = FrameGrabber(cap)
+    pan_worker = ThreadPoolExecutor(max_workers=1) if pan_path else None
     frame_number = 0
     following = threading.Event()  # カメラのずれ合わせを計算している途中か
     fps, last_time = 0.0, time.time()
@@ -480,68 +550,85 @@ def main():
             follow_in_background(mapping, frame, following)
             last_follow = time.time()
         # 色が合わない枠は捨てる（フライパンの持ち手を一瞬ピーマンとまちがえた。12-01）
-        seen = steady(keep_right_colors(frame, detector(frame)))  # 見つけた物 全部（包丁も。画面に出すだけ。12-15）
-        detections = best_per_kind([d for d in seen if d.cls not in NOT_ITEMS], args.per_kind)
-        # 映像全体から探す（コンロの 4 隅は、カメラを動かすとずれるため。四角い黒い物は pan_detect がのぞく）
-        pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])  # 見つけた野菜はフライパンとまちがえない
-        items = []
-        kept = []
-        carrot_angled = False  # この回、にんじんの向きをもう測ったか（いちばん自信のある 1 本だけ。best_per_kind は自信の高い順）
-        if any(d.cls == "carrot" for d in detections):
-            carrot_seen_at = time.time()
-        elif time.time() - carrot_seen_at > CARROT_FORGET_SECONDS:
-            carrot_steady.reset()  # しばらく見えなければ、前の向きを忘れる（次のにんじんは、その向きから）
-        for d in detections:
-            # フライパンが見えていれば、フライパンを目印にする（フライパンの中の野菜は、画面でもフライパンの中に出る。12-01）
-            u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and args.pan_anchor else mapping.to_stove(d.center)
-            # コンロのあたり（コンロの前の台もふくむ）の野菜だけを送る。まな板のほうに寄った物は、センターのカメラ（main.py）の受け持ち
-            # （送ると、同じ野菜が Unity のまな板とコンロの両方に出た。12-01）。はじめフライパンの中だけにしたら、コンロの前に置いた野菜が出なかった
-            # フライパンがないときも同じ範囲で判定する（前はフライパンが見えるときだけで、映像の上のはしに写った
-            # まな板のにんじんを、コンロの手前に送っていた。12-15）。4 隅がなければ u・v は 0〜1 なので、いつも範囲の中
-            # 範囲は、いつもコンロの 4 すみからの位置で見る（フライパンを目印にした位置は、フライパンから遠い所でずれて、
-            # まな板のにんじんを「コンロの奥 (0.64, 0.82)」として送っていた。12-15）
-            au, av = mapping.to_stove(d.center)
-            if not (STOVE_AREA_U[0] <= au <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= av <= STOVE_AREA_V[1]):
-                continue
-            kept.append(d)
-            item = {"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)}
-            # 向き（12-15。にんじん）：コンロの天板の上の mm にして角度を出す（天板は台と同じ向き）。
-            # センターと同じく SteadyAngle でならす（毎回の向きをそのまま送ると、ゆれて、ときどき 180 度ひっくり返った）。
-            # 葉っぱが見えないときも、体の細長い向き（前に近いほう）で続ける。にんじんは 1 本ぶんだけならす（いちばん自信のある物）
-            if d.cls == "carrot" and mapping.corners is not None and not carrot_angled:
-                measured = carrot_angle_sure(frame, (d.x1, d.y1, d.x2, d.y2), mapping.to_mm)
-                if measured is not None:
-                    carrot_steady.update(measured[0], sure=measured[1])
-                if carrot_steady.value is not None:
-                    item["rot"] = round(float(carrot_steady.value), 1)
-                carrot_angled = True
-            items.append(item)
-        detections = kept
-        # 本物のフライパンも送る（12-15）。Unity は、これが来ているあいだだけフライパンを出す（置いていないのに出ていた）。
-        # 画面の「見えている野菜」の数には入れない。
-        # Unity はこの位置へフライパンを動かす（12-15）ので、コンロの外（台の上でこのカメラに見える所）でも送り、0〜1 に寄せない。
-        # 台の外（床・人の服など）の黒い物は送らない
-        sent = list(items)
-        if pan is not None:
-            pu, pv = mapping.to_stove(pan.center)
-            px, py = STOVE_X_MM + pu * STOVE_WIDTH, pv * (STOVE_Y + STOVE_DEPTH)
-            if 0 <= px <= TABLE_MM[0] and 0 <= py <= TABLE_MM[1]:
-                sent.append({"item": "pan", "x": round(pu, 3), "y": round(pv, 3)})
+        # 必ず同じ撮影フレームを使い、両方の処理がそろってから1つの items にする。
+        pan_job = pan_worker.submit(pan_finder, frame) if pan_worker else None
+        seen = keep_right_colors(frame, detector(frame))
+        if tracker is None:
+            seen = steady(seen)  # 見つけた物 全部（包丁も。画面に出すだけ。12-15）
+        detections = [d for d in seen if d.cls not in NOT_ITEMS]
+        if not pair_mode:
+            detections = best_per_kind(detections, args.per_kind, multi=bool(tracker))
+        if pan_job is not None:
+            pan = pan_job.result()
+            pan_mode = "YOLO 保持" if pan_finder.held else "YOLO"
+        else:
+            pan = pan_finder(frame, exclude=[(d.x1, d.y1, d.x2, d.y2) for d in detections])
+            pan_mode = "OpenCV"
+        if tracker is not None:
+            if pair_mode:
+                detections = best_per_kind(supplement(frame, pan, detections, include_outside=True),
+                                           args.per_kind, multi=True)
+                seen = detections  # 補正前のフライパン大の野菜枠は重ね描きしない
+            detections, items, sent = tracker.update(frame, detections, pan, mapping, pan_offset_uv, time.monotonic())
+        else:
+            items = []
+            kept = []
+            carrot_angled = False  # この回、にんじんの向きをもう測ったか（いちばん自信のある 1 本だけ。best_per_kind は自信の高い順）
+            if any(d.cls == "carrot" for d in detections):
+                carrot_seen_at = time.time()
+            elif time.time() - carrot_seen_at > CARROT_FORGET_SECONDS:
+                carrot_steady.reset()  # しばらく見えなければ、前の向きを忘れる（次のにんじんは、その向きから）
+            for d in detections:
+                # フライパンが見えていれば、フライパンを目印にする（フライパンの中の野菜は、画面でもフライパンの中に出る。12-01）
+                u, v = pan_relative_uv(d.center, pan, mapping) if pan is not None and args.pan_anchor else mapping.to_stove(d.center)
+                # コンロのあたり（コンロの前の台もふくむ）の野菜だけを送る。まな板のほうに寄った物は、センターのカメラ（main.py）の受け持ち
+                # （送ると、同じ野菜が Unity のまな板とコンロの両方に出た。12-01）。はじめフライパンの中だけにしたら、コンロの前に置いた野菜が出なかった
+                # フライパンがないときも同じ範囲で判定する（前はフライパンが見えるときだけで、映像の上のはしに写った
+                # まな板のにんじんを、コンロの手前に送っていた。12-15）。4 隅がなければ u・v は 0〜1 なので、いつも範囲の中
+                # 範囲は、いつもコンロの 4 すみからの位置で見る（フライパンを目印にした位置は、フライパンから遠い所でずれて、
+                # まな板のにんじんを「コンロの奥 (0.64, 0.82)」として送っていた。12-15）
+                au, av = mapping.to_stove(d.center)
+                if not (STOVE_AREA_U[0] <= au <= STOVE_AREA_U[1] and STOVE_AREA_V[0] <= av <= STOVE_AREA_V[1]):
+                    continue
+                kept.append(d)
+                item = {"item": d.cls, "x": round(min(max(u, 0.0), 1.0), 3), "y": round(min(max(v, 0.0), 1.0), 3)}
+                # 向き（12-15。にんじん）：コンロの天板の上の mm にして角度を出す（天板は台と同じ向き）。
+                # センターと同じく SteadyAngle でならす（毎回の向きをそのまま送ると、ゆれて、ときどき 180 度ひっくり返った）。
+                # 葉っぱが見えないときも、体の細長い向き（前に近いほう）で続ける。にんじんは 1 本ぶんだけならす（いちばん自信のある物）
+                if d.cls == "carrot" and mapping.corners is not None and not carrot_angled:
+                    measured = carrot_angle_sure(frame, (d.x1, d.y1, d.x2, d.y2), mapping.to_mm)
+                    if measured is not None:
+                        carrot_steady.update(measured[0], sure=measured[1])
+                    if carrot_steady.value is not None:
+                        item["rot"] = round(float(carrot_steady.value), 1)
+                    carrot_angled = True
+                items.append(item)
+            detections = kept
+            # 本物のフライパンも送る（12-15）。Unity は、これが来ているあいだだけフライパンを出す（置いていないのに出ていた）。
+            # 画面の「見えている野菜」の数には入れない。
+            # Unity はこの位置へフライパンを動かす（12-15）ので、コンロの外（台の上でこのカメラに見える所）でも送り、0〜1 に寄せない。
+            # 台の外（床・人の服など）の黒い物は送らない
+            sent = list(items)
+            if pan is not None:
+                pu, pv = mapping.to_stove(pan.center)
+                px, py = STOVE_X_MM + pu * STOVE_WIDTH, pv * (STOVE_Y + STOVE_DEPTH)
+                if 0 <= px <= TABLE_MM[0] and 0 <= py <= TABLE_MM[1]:
+                    sent.append({"item": "pan", "x": round(pu, 3), "y": round(pv, 3)})
         sender.send({"event": "items", "zone": "stove", "items": sent})  # 見つけるたびに送る
 
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)
         last_time = now
-        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps, pan, seen)
+        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps, pan, seen, pan_mode)
         cv2.imshow(window, view)
-        if time.time() - last_snapshot > 1.0:
+        if not args.pan_sync and time.time() - last_snapshot > 1.0:
             SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(SNAPSHOT_PATH), view)
             cv2.imwrite(str(RAW_SNAPSHOT_PATH), frame)  # 線や文字のない元の映像（フライパンの見つけ方を調べる用。12-15）
             last_snapshot = time.time()
 
         key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), 27):
+        if key in (ord("q"), 27) or (platform.system() == "Windows" and cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1):
             break
         if key == ord("o"):
             mapping.rotate()
@@ -558,7 +645,9 @@ def main():
             mapping.set_anchor(np.mean(raw, axis=0))
             print("フライパンの真ん中に合わせた:", np.round(mapping.anchor, 3))
 
-    cap.release()
+    if pan_worker:
+        pan_worker.shutdown()
+    grabber.close()
     cv2.destroyAllWindows()
 
 
