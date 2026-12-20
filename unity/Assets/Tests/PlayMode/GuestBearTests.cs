@@ -87,8 +87,9 @@ namespace Omamagoto.Tests
             Assert.Less(food.localScale.y, 1f, "料理の山が小さくならない");
 
             yield return Wait.Until(() => view.Phase == "react", 10, "感想を言わない");
-            Assert.AreEqual(0, view.FoodLeft, 0.001f, "全部食べていない");
-            Assert.IsFalse(food.gameObject.activeSelf, "食べ終わったのに料理が残っている");
+            // too_salty（まずい）は、ゆっくり少しだけ食べて残す（2026-12-21）
+            Assert.AreEqual(0.4f, view.FoodLeft, 0.001f, "まずいのに、残さない");
+            Assert.IsTrue(food.gameObject.activeSelf, "残したのに料理が消えた");
             Assert.AreEqual(Mood.Bad, view.LastMood, "too_salty なのに、しかめない");
             Assert.AreEqual(forkRest, fork.parent, "食べ終わったのに、フォークが置き場にもどっていない");
         }

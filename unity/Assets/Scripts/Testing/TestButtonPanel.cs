@@ -130,9 +130,9 @@ namespace Omamagoto.Testing
             Add("味つけ", "塩（S）", () => keyboard.Shake("salt"));
             Add("味つけ", "こしょう（P）", () => keyboard.Shake("pepper"));
 
-            Add("提供・お客さん", "おいしい（F5）", () => keyboard.Serve(92, "good"));
-            Add("提供・お客さん", "ふつう（F6）", () => keyboard.Serve(60, "bland"));
-            Add("提供・お客さん", "しょっぱい（F7）", () => keyboard.Serve(35, "too_salty"));
+            Add("提供・お客さん", "ニンジンとたまねぎ・おいしい（F5）", () => keyboard.ServeDish(95, "good", new[] { "carrot", "onion" }, "good", "good", "none"));
+            Add("提供・お客さん", "ナス・生焼け（F6）", () => keyboard.ServeDish(60, "undercooked", new[] { "eggplant" }, "undercooked", "low", "good"));
+            Add("提供・お客さん", "ピーマン・しょっぱい（F7）", () => keyboard.ServeDish(45, "too_salty", new[] { "pepper", "broccoli" }, "good", "high", "good"));
 
             Add("そのほか", "電子レンジの扉（M）", keyboard.ToggleDoor);
             Add("そのほか", "デモ（D）", keyboard.ToggleDemo);

@@ -246,3 +246,119 @@ func TestPanTiltToScreen(t *testing.T) {
 	}
 	eq(t, string(data), `{"device":"server","ts":456,"seq":5,"event":"tilt","tilt":0,"pitch":0,"roll":0,"autoZero":true}`)
 }
+
+// ---- 提供（2026-12-21） ----
+
+// clockKitchen は時刻を自分で進められる Kitchen
+func clockKitchen(t *testing.T) (*Kitchen, *int64) {
+	k := kitchen(t)
+	now := int64(1_000_000)
+	k.clock = func() int64 { return now }
+	return k, &now
+}
+
+func counterMsg(seq uint64, placed bool) CameraMessage {
+	return CameraMessage{Ts: 1, Seq: seq, Event: Counter{Placed: placed}}
+}
+
+func TestServeScoresWhenPlaced(t *testing.T) {
+	k, now := clockKitchen(t)
+	// 塩 3g（0.5g × 6 回）、こしょう 1g（0.2g × 5 回）、中火で 12 秒
+	for i := uint64(1); i <= 6; i++ {
+		k.Handle(msg(salt, i*100, i, shake(1)))
+	}
+	for i := uint64(1); i <= 5; i++ {
+		k.Handle(msg(pepper, i*100, i, shake(1)))
+	}
+	k.Handle(msg(knob, 100, 1, knobAt(2)))
+	*now += 12_000
+	k.Handle(msg(knob, 200, 2, knobAt(0)))
+
+	h := k.HandleCamera(9, counterMsg(1, true))
+	if len(h.Events) != 1 {
+		t.Fatalf("serve が出ない：%v", h.Events)
+	}
+	if got := h.Events[0].(ServeOut); got.Score != 100 || got.Comment != "perfect" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestServeOnlyOncePerPlacing(t *testing.T) {
+	k, now := clockKitchen(t)
+	if h := k.HandleCamera(9, counterMsg(1, true)); len(h.Events) != 1 {
+		t.Fatal("1 回目が出ない")
+	}
+	// 置いたまま、もう一度 placed が来ても出さない
+	if h := k.HandleCamera(9, counterMsg(2, true)); len(h.Events) != 0 {
+		t.Fatal("置いたままで 2 回出た")
+	}
+	// どけてすぐ置き直しても、5 秒たつまでは出さない
+	k.HandleCamera(9, counterMsg(3, false))
+	*now += 2000
+	if h := k.HandleCamera(9, counterMsg(4, true)); len(h.Events) != 0 {
+		t.Fatal("すぐ置き直して出た")
+	}
+	k.HandleCamera(9, counterMsg(5, false))
+	*now += 5000
+	if h := k.HandleCamera(9, counterMsg(6, true)); len(h.Events) != 1 {
+		t.Fatal("時間がたったのに出ない")
+	}
+}
+
+func TestResetClearsHeat(t *testing.T) {
+	k, now := clockKitchen(t)
+	k.Handle(msg(knob, 100, 1, knobAt(3)))
+	*now += 10_000
+	if h := k.Heat(); math.Abs(h-20) > 1e-9 {
+		t.Fatalf("強火 10 秒で 20 のはず：%v", h)
+	}
+	k.Reset()
+	*now += 1000
+	if h := k.Heat(); math.Abs(h-2) > 1e-9 {
+		t.Fatalf("リセットのあと 1 秒で 2 のはず：%v", h)
+	}
+}
+
+func TestScore(t *testing.T) {
+	cases := []struct {
+		salt, pepper, heat float64
+		score              int
+		comment            string
+	}{
+		{3, 1, 10, 100, "perfect"},
+		{1, 1, 10, 90, "good"},
+		{6, 1, 10, 70, "too_salty"},
+		{3, 1, 1, 60, "raw"},
+		{3, 1, 50, 60, "burnt"},
+		{0, 0, 0, 35, "raw"},
+	}
+	for _, c := range cases {
+		s, cm := Score(c.salt, c.pepper, c.heat)
+		if s != c.score || cm != c.comment {
+			t.Errorf("Score(%v, %v, %v) = %d %s、ほしいのは %d %s", c.salt, c.pepper, c.heat, s, cm, c.score, c.comment)
+		}
+	}
+}
+
+func TestServeTellsWhatIsInThePan(t *testing.T) {
+	k, now := clockKitchen(t)
+	// 番号付きのコンロのカメラ：フライパンの中のナス 2 つと玉ねぎ 1 つ、外のニンジン（数えない）
+	k.HandleCamera(3, CameraMessage{Ts: 1, Seq: 1, Event: Items{Zone: "stove", Items: []SeenItem{
+		{Item: "eggplant", TrackID: 1, InPan: true}, {Item: "eggplant", TrackID: 2, InPan: true},
+		{Item: "onion", TrackID: 3, InPan: true}, {Item: "carrot", TrackID: 4}, {Item: "pan"},
+	}}})
+	// 一瞬 1 つしか見えなくても、いちばん多いときの数を覚えている
+	k.HandleCamera(3, CameraMessage{Ts: 2, Seq: 2, Event: Items{Zone: "stove", Items: []SeenItem{{Item: "eggplant", TrackID: 1, InPan: true}}}})
+	k.Handle(msg(knob, 100, 1, knobAt(2)))
+	*now += 12_000
+	h := k.HandleCamera(9, counterMsg(1, true))
+	got := h.Events[0].(ServeOut)
+	eq(t, got.Dish, []string{"eggplant", "onion"})
+	if got.Doneness != "good" || got.Salt != "none" || got.Pepper != "none" {
+		t.Fatalf("got %+v", got)
+	}
+	k.Reset()
+	if len(k.Dish()) != 0 {
+		t.Fatal("リセットで空にならない")
+	}
+}

@@ -163,8 +163,7 @@ namespace Omamagoto.Kitchen
             if (inCavity) return TurntableTopZ;
             bool onMicrowave = x >= mx && x <= mx + MicrowaveWidth && y >= my && y <= my + MicrowaveDepth;
             if (onMicrowave) return MicrowaveHeight;
-            // 皿の上（料理をのせる面。12-07）
-            if (Distance(x, y, PlateX + PlateWidth / 2 + PlateMovedMm.x, PlateY + PlateDepth / 2 + PlateMovedMm.y) < PlateRadiusMm) return PlateFloorMm;
+            // 皿はなくした（12-21）。前は、皿の上なら PlateFloorMm を返していた
             return 0;
         }
 

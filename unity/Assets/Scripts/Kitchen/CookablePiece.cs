@@ -59,6 +59,7 @@ namespace Omamagoto.Kitchen
         /// <summary>焼く形と、生の色・つやを測る（形がかわったら、もう一度呼ぶ）</summary>
         public void Measure()
         {
+            block ??= new MaterialPropertyBlock(); // かくれた物に付けたときは Awake がまだ（お客さんの皿の料理。2026-12-21）
             var list = new System.Collections.Generic.List<Surface>();
             foreach (var meshRenderer in GetComponentsInChildren<MeshRenderer>(true))
             {

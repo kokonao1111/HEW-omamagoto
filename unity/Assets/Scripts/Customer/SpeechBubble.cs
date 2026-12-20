@@ -17,6 +17,11 @@ namespace Omamagoto.Customer
         [SerializeField] Vector2 offset = new Vector2(230, 230);
         [SerializeField] RectTransform panel;
         [SerializeField] Text label;
+        [Tooltip("くまの声（2026-12-21）。なければ、同じ物についている GuestVoice を使う。声のファイルがなければ、ふきだしだけ")]
+        [SerializeField] GuestVoice voice;
+
+        /// <summary>最後に出したことばを、声で言い終わるまでの秒数（声がなければ 0）</summary>
+        public float SpokenSeconds { get; private set; }
 
         float hideAt = -1;
         float shownAt;
@@ -38,11 +43,45 @@ namespace Omamagoto.Customer
         /// <summary>ふきだしを出す。seconds が 0 より大きければ、その秒数で消える</summary>
         public void Show(string text, float seconds = 0)
         {
-            label.text = text;
+            if (voice == null) voice = GetComponent<GuestVoice>();
+            SpokenSeconds = voice != null ? voice.Say(text) : 0;
+            // 声が長いときは、言い終わるまで、ふきだしを消さない
+            if (seconds > 0) seconds = Mathf.Max(seconds, SpokenSeconds + 0.2f);
+            label.text = Wrap(text);
             panel.gameObject.SetActive(true);
             shownAt = Time.time;
             hideAt = seconds > 0 ? Time.time + seconds : -1;
             UpdatePosition();
+        }
+
+        /// <summary>1 行の文字の数の目安。長い行は、ここで改行する（日本語は空白がないので、自分で折る。2026-12-21）</summary>
+        public const int MaxPerLine = 9;
+
+        /// <summary>
+        /// 長い行を折る。「と・の・が・は・を・に・、」のあとで折れる所があればそこで、なければ MaxPerLine 文字で折る。
+        /// 最後の 1〜2 文字（「！」など）だけが次の行にならないようにする
+        /// </summary>
+        public static string Wrap(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            var lines = new System.Collections.Generic.List<string>();
+            foreach (string raw in text.Split('\n'))
+            {
+                string rest = raw;
+                while (rest.Length > MaxPerLine + 2)
+                {
+                    int cut = -1;
+                    for (int i = MaxPerLine; i >= 3; i--)
+                    {
+                        if ("との がはをに、".IndexOf(rest[i - 1]) >= 0) { cut = i; break; }
+                    }
+                    if (cut < 0) cut = MaxPerLine;
+                    lines.Add(rest.Substring(0, cut));
+                    rest = rest.Substring(cut);
+                }
+                lines.Add(rest);
+            }
+            return string.Join("\n", lines);
         }
 
         public void Hide()

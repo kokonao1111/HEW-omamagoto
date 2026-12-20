@@ -78,6 +78,18 @@ namespace Omamagoto.Events
         /// <summary>ひとこと。"good" "too_salty" "undercooked" など</summary>
         [JsonProperty("comment")] public string Comment;
 
+        /// <summary>フライパンに入った野菜（多い順。"eggplant" など。2026-12-21）</summary>
+        [JsonProperty("dish")] public string[] Dish;
+
+        /// <summary>焼き加減：raw・undercooked・good・overcooked・burnt（2026-12-21）</summary>
+        [JsonProperty("doneness")] public string Doneness;
+
+        /// <summary>塩の味：none・low・good・high（2026-12-21）</summary>
+        [JsonProperty("salt")] public string Salt;
+
+        /// <summary>こしょうの味：none・good・high（2026-12-21）</summary>
+        [JsonProperty("pepper")] public string Pepper;
+
         // ---- 電子レンジの扉（door） ----
 
         /// <summary>扉が開いているか。true = 開いた、false = 閉まった</summary>

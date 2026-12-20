@@ -6,18 +6,17 @@ using UnityEngine.Animations.Rigging;
 namespace Omamagoto.Customer
 {
     /// <summary>
-    /// くまのお客さん（縦のモニター）の流れ（2026-11-30）。
+    /// くまのお客さん（縦のモニター）の流れ。
     ///
     ///   待っている間        ：座って待つ。ときどき、そわそわ待つ。フォークはテーブル（皿の右）に置いてある
     ///   serve が届く        ：蓋をした料理がテーブルにすべってくる → そわそわ待つ（料理の写真ができるまで。今は revealSeconds 秒の仮）
     ///   蓋が開く            ：きらきら
-    ///   食べる（bites 回）  ：フォークを取る → 手を皿へのばし、口へ運ぶ（飲む動きの「手を口へ運ぶ」所 ＋ IK で皿 → 口）→ 料理が減る・もぐもぐ
-    ///                         → 同じ道すじで手を下ろす。食べ終わったら、フォークを置き場にもどす
+    ///   食べる（bites 回）  ：皿を見る → フォークを取る → ひと口すくう → 口へ運ぶ → フォークを引いてかむ → 置く
     ///   感想                ：comment に合わせて 拍手（両手を IK で胸の前で合わせる）・グッド（ハート）／だめ出し（汗）／話す。ふきだしにひとことと点数
     ///   reset               ：はじめに戻る（料理を下げる）
     ///
-    /// 表情は Mixamo にないので、ふきだし（SpeechBubble）とエフェクト（ReactionEffects）で出す（ユーザーと決めた）。
-    /// 手の IK は Animation Rigging の Two Bone IK（CustomerSceneBuilder が作る）。ここでは、それぞれの重さと目標を動かす。
+    /// 食事中の目・口・頬は GuestBearFace で動かし、感想のふきだしとエフェクトはこれまでどおり。
+    /// 食べるときは GuestBearMeal で着席したまま上半身を動かし、拍手だけは両手の Two Bone IK を使う。
     /// Mixamo の動きは椅子なしで作られていて、だめ出しなどでおしりが浮いたり、前へ乗り出したりするので、
     /// Animator の 2 番目の層（Posture。体・頭・足を座った姿勢へ引きもどす）の重さを、動きごとに変える
     /// </summary>
@@ -47,8 +46,18 @@ namespace Omamagoto.Customer
         [SerializeField] Transform dish;
         [Tooltip("料理（仮。料理の写真ができたら、写真にかえる）。食べるたびに小さくなる")]
         [SerializeField] Transform food;
+        [Tooltip("皿の上の料理（入れた野菜の 3D。2026-12-21）。なければ food の仮の山")]
+        [SerializeField] DishFoodView dishFood;
         [SerializeField] Transform cloche;
         [Header("気持ち")]
+        [Tooltip("好きな野菜・きらいな野菜（2026-12-21）")]
+        [SerializeField] GuestTaste taste = new GuestTaste();
+        [Tooltip("感想のひとことを、1 つ出しておく秒数")]
+        [SerializeField] float secondsPerLine = 2.2f;
+        [Tooltip("待っている間に、ときどき言うひとこと（2026-12-21）。{fav} は好きな野菜の名前になる")]
+        [SerializeField] string[] idleLines = { "おなかすいたな〜", "まだかな〜", "いいにおいがする…", "{fav}たべたいな〜", "なにがでてくるかな？" };
+        [Tooltip("そわそわするときに、ひとことを言う割合（0〜1）")]
+        [Range(0, 1)] [SerializeField] float idleTalkChance = 0.6f;
         [SerializeField] SpeechBubble bubble;
         [SerializeField] ReactionEffects effects;
         [Header("時間")]
@@ -61,6 +70,7 @@ namespace Omamagoto.Customer
 
         Vector3 dishHome, foodScale, clocheHome;
         Coroutine running, clapping;
+        GuestBearMeal meal;
         float nextFidget;
         bool busy;
         float posture, postureTarget;
@@ -71,6 +81,8 @@ namespace Omamagoto.Customer
         public float FoodLeft { get; private set; } = 1;
         /// <summary>最後の感想の気持ち（テスト用）</summary>
         public Mood LastMood { get; private set; }
+        /// <summary>最後の感想（テスト用）</summary>
+        public GuestReview LastReview { get; private set; }
         /// <summary>フォークを手に持っているか（テスト用）</summary>
         public bool HoldsFork => fork != null && forkRest != null && fork.parent != forkRest;
 
@@ -92,12 +104,22 @@ namespace Omamagoto.Customer
         {
             router.OnServe -= HandleServe;
             router.OnReset -= HandleReset;
+            if (meal != null)
+            {
+                StopRunning();
+                ResetScene();
+            }
         }
 
         void HandleServe(ScreenEvent e)
         {
             StopRunning();
-            running = StartCoroutine(Serve(e.Score ?? 0, e.Comment));
+            var served = new ServedDish
+            {
+                Score = e.Score ?? 0, Comment = e.Comment, Dish = e.Dish,
+                Doneness = e.Doneness, Salt = e.Salt, Pepper = e.Pepper,
+            };
+            running = StartCoroutine(Serve(served));
         }
 
         void HandleReset(ScreenEvent e)
@@ -111,6 +133,7 @@ namespace Omamagoto.Customer
             if (running != null) StopCoroutine(running);
             if (clapping != null) StopCoroutine(clapping);
             running = clapping = null;
+            FinishMeal();
         }
 
         /// <summary>料理を下げて、フォークを置き場にもどし、座って待つ</summary>
@@ -118,6 +141,7 @@ namespace Omamagoto.Customer
         {
             busy = false;
             Phase = "idle";
+            if (dishFood != null) dishFood.Clear();
             SetFood(1);
             if (dish != null) dish.gameObject.SetActive(false);
             if (cloche != null)
@@ -137,6 +161,9 @@ namespace Omamagoto.Customer
 
         void Update()
         {
+            // 前のコマの補正を残さず、そのあとで Animator に今の座り姿を作ってもらう。
+            meal?.Restore();
+
             // 姿勢の層：重さを、なめらかに目標へ
             posture = Mathf.MoveTowards(posture, postureTarget, Time.deltaTime * 2.5f);
             if (animator != null && animator.layerCount > PostureLayer) animator.SetLayerWeight(PostureLayer, posture);
@@ -147,19 +174,64 @@ namespace Omamagoto.Customer
             nextFidget = Time.time + Random.Range(fidgetEvery.x, fidgetEvery.y) + 7f;
         }
 
+        void LateUpdate()
+        {
+            // 頭・口と腕を同じコマで動かす。Animator の評価より後に行う。
+            meal?.Apply();
+        }
+
         IEnumerator FidgetOnce()
         {
             Play(GuestMotions.SitWaiting);
+            // 料理を待っている間（まだ何も届いていない）は、ときどきひとことを言う
+            if (Phase == "idle" && bubble != null && idleLines != null && idleLines.Length > 0 && Random.value < idleTalkChance)
+            {
+                string line = IdleLine(Random.Range(0, idleLines.Length));
+                if (!string.IsNullOrEmpty(line)) bubble.Show(line, 3f);
+            }
             yield return new WaitForSeconds(7f); // そわそわ待つ動きの 1 回分
             if (!busy) Play(GuestMotions.SitIdle);
         }
 
+        /// <summary>待っている間のひとこと。{fav} は好きな野菜（なければ、その文は使わない）</summary>
+        public string IdleLine(int index)
+        {
+            string line = idleLines[Mathf.Clamp(index, 0, idleLines.Length - 1)];
+            if (!line.Contains("{fav}")) return line;
+            var favorites = taste != null ? taste.favorites : null;
+            if (favorites == null || favorites.Length == 0) return null;
+            string name = GuestReview.Name(favorites[Random.Range(0, favorites.Length)]);
+            return name != null ? line.Replace("{fav}", name) : null;
+        }
+
+        /// <summary>食べ方（2026-12-21）：おいしいと、がつがつ（はやく・多く）。まずいと、ゆっくり少しだけ食べて残す</summary>
+        public struct EatStyle
+        {
+            public int Bites;
+            public float Pace;      // 1 = ふつう。大きいほどはやい
+            public float Leave;     // 残す割合（0 = 全部食べる）
+            public string Chew;     // かんでいるときのひとこと
+        }
+
+        public static EatStyle StyleOf(Mood mood, int bites)
+        {
+            switch (mood)
+            {
+                case Mood.Happy: return new EatStyle { Bites = bites + 1, Pace = 1.4f, Leave = 0, Chew = "ぱくぱく！" };
+                case Mood.Bad: return new EatStyle { Bites = Mathf.Max(1, bites - 1), Pace = 0.7f, Leave = 0.4f, Chew = "もぐ…" };
+                default: return new EatStyle { Bites = bites, Pace = 1f, Leave = 0, Chew = "もぐもぐ" };
+            }
+        }
+
         // ---------------- 料理が届いてから ----------------
 
-        IEnumerator Serve(int score, string comment)
+        IEnumerator Serve(ServedDish served)
         {
+            var review = GuestReview.Make(served, taste);
+            LastReview = review;
             busy = true;
             SetFood(1);
+            if (dishFood != null) dishFood.Show(served.Dish, served.Doneness);
             PutForkOnRest();
             if (bubble != null) bubble.Hide();
             SetIK(rightIK, 0);
@@ -183,7 +255,7 @@ namespace Omamagoto.Customer
 
             // 3. 蓋が開く
             Phase = "reveal";
-            if (bubble != null) bubble.Show("わあ！", 1.2f);
+            if (bubble != null) bubble.Show(review.DishName != null ? $"わあ！\n{review.DishName}だ！" : "わあ！", review.DishName != null ? 2f : 1.2f);
             if (effects != null) effects.Sparkles();
             Play(GuestMotions.SitIdle, 0.5f);
             yield return LiftCloche(0.7f);
@@ -191,21 +263,39 @@ namespace Omamagoto.Customer
 
             // 4. 食べる：フォークを取って、bites 回口へ運び、フォークを置く
             Phase = "eat";
-            yield return PickUpFork();
-            for (int i = 0; i < bites; i++)
+            var style = StyleOf(review.Mood, bites);
+            chewWords = style.Chew;
+            if (review.Mood == Mood.Bad && bubble != null) bubble.Show("……", 1.2f); // まずそうなときは、少しためらう
+            if (bites > 0)
             {
-                yield return Bite(1f - (i + 1f) / bites);
+                meal = new GuestBearMeal(animator, fork, forkTip, forkRest, mouth, food, forkGripPosition, forkGripRotation, dishFood)
+                {
+                    Pace = style.Pace,
+                    Leave = style.Leave,
+                };
+                yield return meal.Play(style.Bites, SetFood, TakeBite);
+                FinishMeal();
             }
-            yield return PutDownFork();
             yield return new WaitForSeconds(0.3f);
 
             // 5. 感想
             Phase = "react";
-            Mood mood = GuestReaction.MoodOf(comment, score);
+            Mood mood = review.Mood;
             LastMood = mood;
-            string motion = GuestReaction.Motion(mood, score);
+            // 料理のこと（焼き加減・味・好み）を、1 つずつ話す。そのあと、最後のひとことと点数
+            if (review.Lines.Count > 0)
+            {
+                Play(GuestMotions.Talk, 0.35f);
+                foreach (string line in review.Lines)
+                {
+                    if (bubble != null) bubble.Show(line);
+                    if (effects != null && review.LovesSomething && line.EndsWith("だいすき！")) effects.Hearts();
+                    yield return new WaitForSeconds(Mathf.Max(secondsPerLine, (bubble != null ? bubble.SpokenSeconds : 0) + 0.3f));
+                }
+            }
+            string motion = review.Motion;
             Play(motion, 0.35f);
-            if (bubble != null) bubble.Show($"{GuestReaction.Words(comment, mood)}\n{score} てん");
+            if (bubble != null) bubble.Show($"{review.Verdict}\n{review.Score} てん");
             if (effects != null)
             {
                 if (mood == Mood.Happy)
@@ -216,6 +306,7 @@ namespace Omamagoto.Customer
                 else if (mood == Mood.Bad) effects.Drops();
             }
             float reactSeconds = mood == Mood.Neutral ? 4f : Length(motion, 4f);
+            if (bubble != null) reactSeconds = Mathf.Max(reactSeconds, bubble.SpokenSeconds + 0.5f);
             if (motion == GuestMotions.Clap) clapping = StartCoroutine(ClapHands(reactSeconds));
             yield return new WaitForSeconds(reactSeconds);
 
@@ -229,40 +320,21 @@ namespace Omamagoto.Customer
             running = null;
         }
 
-        // ---------------- フォーク ----------------
+        // ---------------- 食べる ----------------
 
-        /// <summary>右手を置き場のフォークへのばして、手に持つ（持ち方へ 0.25 秒で寄せる）</summary>
-        IEnumerator PickUpFork()
+        string chewWords = "もぐもぐ";
+
+        void TakeBite()
         {
-            if (fork == null || forkRest == null || handTarget == null)
-            {
-                yield break;
-            }
-            Vector3 grab = forkRest.position + Vector3.up * 0.04f;
-            yield return MoveHand(grab, grab, 0, 1, 0.55f);
-            Transform hand = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
-            if (hand != null)
-            {
-                fork.SetParent(hand, true);
-                yield return BlendLocalPose(fork, forkGripPosition, forkGripRotation, 0.25f);
-            }
+            if (bubble != null) bubble.Show(chewWords, 1f);
         }
 
-        /// <summary>右手を置き場へのばして、フォークを置き、手を下ろす（IK をはずす）</summary>
-        IEnumerator PutDownFork()
+        void FinishMeal()
         {
-            if (fork == null || forkRest == null || handTarget == null || !HoldsFork)
-            {
-                Vector3 here = handTarget != null ? handTarget.position : transform.position;
-                yield return MoveHand(here, here, CurrentIK(), 0, 0.4f); // IK をはずすだけ
-                yield break;
-            }
-            Vector3 place = forkRest.position + Vector3.up * 0.04f;
-            Play(GuestMotions.SitIdle, 0.4f);
-            yield return MoveHand(handTarget.position, place, CurrentIK(), 1, 0.6f);
-            fork.SetParent(forkRest, true);
-            yield return BlendLocalPose(fork, Vector3.zero, Quaternion.identity, 0.2f);
-            yield return MoveHand(place, place, 1, 0, 0.45f);
+            if (meal == null) return;
+            meal.Finish();
+            meal = null;
+            PutForkOnRest();
         }
 
         void PutForkOnRest()
@@ -272,91 +344,6 @@ namespace Omamagoto.Customer
             fork.localPosition = Vector3.zero;
             fork.localRotation = Quaternion.identity;
         }
-
-        static IEnumerator BlendLocalPose(Transform target, Vector3 position, Quaternion rotation, float seconds)
-        {
-            Vector3 fromPosition = target.localPosition;
-            Quaternion fromRotation = target.localRotation;
-            for (float t = 0; t < seconds; t += Time.deltaTime)
-            {
-                float p = Mathf.SmoothStep(0, 1, t / seconds);
-                target.localPosition = Vector3.Lerp(fromPosition, position, p);
-                target.localRotation = Quaternion.Slerp(fromRotation, rotation, p);
-                yield return null;
-            }
-            target.localPosition = position;
-            target.localRotation = rotation;
-        }
-
-        // ---------------- 食べる ----------------
-
-        /// <summary>
-        /// ひと口：手を皿の料理へのばし、手を口へ運ぶ動き（EatUp）に合わせて目標を皿 → 口へ動かす。
-        /// 口に着いたら料理を減らして、もぐもぐ。手を下ろす動き（EatDown ＝ EatUp を逆に流す）で、目標を口 → 皿へもどす
-        /// </summary>
-        IEnumerator Bite(float leftAfter)
-        {
-            Vector3 foodTop = FoodTop();
-            Vector3 mouthPoint = mouth != null ? mouth.position : foodTop;
-            // 皿へ手をのばす（フォークの先を、料理の上へ）
-            yield return MoveHand(handTarget != null ? handTarget.position : foodTop, HandGoal(foodTop), CurrentIK(), 1, 0.45f);
-            yield return Follow(foodTop, foodTop, 0.15f); // すくう
-
-            // 口へ運ぶ（フォークの先を、料理 → 口へ）
-            Play(GuestMotions.EatUp, 0.15f);
-            float upSeconds = Length(GuestMotions.EatUp, 1.33f);
-            yield return Follow(foodTop, mouthPoint, upSeconds, () => mouth != null ? mouth.position : foodTop);
-
-            SetFood(leftAfter);
-            if (bubble != null) bubble.Show("もぐもぐ", 1.0f);
-            yield return Follow(mouthPoint, mouthPoint, 0.8f, () => mouth != null ? mouth.position : foodTop); // かむ間は、口に
-
-            // 手を下ろす（口へ運ぶ動きを逆に流す。終わりから始める）。フォークの先を、口 → 料理へもどす
-            Play(GuestMotions.EatDown, 0.15f, startAt: 1f);
-            yield return Follow(mouth != null ? mouth.position : foodTop, foodTop, Length(GuestMotions.EatUp, 1.33f));
-        }
-
-        /// <summary>
-        /// seconds 秒かけて、フォークの先を from → to へ動かす（毎フレーム、手の目標を合わせ直す）。
-        /// liveTo を渡すと、行き先をそのつど読み直す（口は頭と一緒に動くため）
-        /// </summary>
-        IEnumerator Follow(Vector3 from, Vector3 to, float seconds, System.Func<Vector3> liveTo = null)
-        {
-            for (float t = 0; t < seconds; t += Time.deltaTime)
-            {
-                float p = Mathf.SmoothStep(0, 1, t / seconds);
-                Vector3 goal = Vector3.Lerp(from, liveTo != null ? liveTo() : to, p);
-                if (handTarget != null) handTarget.position = HandGoal(goal);
-                yield return null;
-            }
-        }
-
-        /// <summary>
-        /// フォークの先を tipGoal に合わせるための、手（手首）の位置。
-        /// 今の手から歯の先までのずれを引く（手の向きは動きのままなので、毎フレーム計算し直す）。フォークを持っていなければ、そのまま
-        /// </summary>
-        Vector3 HandGoal(Vector3 tipGoal)
-        {
-            if (!HoldsFork || forkTip == null || animator == null) return tipGoal;
-            Transform hand = animator.GetBoneTransform(HumanBodyBones.RightHand);
-            return hand != null ? tipGoal - (forkTip.position - hand.position) : tipGoal;
-        }
-
-        /// <summary>右手の目標を from → to に、IK の重さを weightFrom → weightTo に、seconds 秒で動かす</summary>
-        IEnumerator MoveHand(Vector3 from, Vector3 to, float weightFrom, float weightTo, float seconds)
-        {
-            for (float t = 0; t < seconds; t += Time.deltaTime)
-            {
-                float p = Mathf.SmoothStep(0, 1, t / seconds);
-                if (handTarget != null) handTarget.position = Vector3.Lerp(from, to, p);
-                SetIK(rightIK, Mathf.Lerp(weightFrom, weightTo, p));
-                yield return null;
-            }
-            if (handTarget != null) handTarget.position = to;
-            SetIK(rightIK, weightTo);
-        }
-
-        float CurrentIK() => rightIK != null ? rightIK.weight : 0;
 
         static void SetIK(TwoBoneIKConstraint ik, float weight)
         {
@@ -369,22 +356,20 @@ namespace Omamagoto.Customer
             if (leftIK != null) leftIK.data.targetRotationWeight = weight;
         }
 
-        Vector3 FoodTop()
-        {
-            if (food == null) return transform.position;
-            var renderer = food.GetComponentInChildren<Renderer>();
-            if (renderer == null || !food.gameObject.activeInHierarchy) return food.position;
-            Bounds b = renderer.bounds;
-            return new Vector3(b.center.x, b.max.y + 0.01f, b.center.z);
-        }
-
         void SetFood(float left)
         {
             FoodLeft = Mathf.Clamp01(left);
+            if (dishFood != null && dishFood.HasPieces)
+            {
+                dishFood.SetLeft(FoodLeft);
+                if (food != null) food.gameObject.SetActive(false);
+                return;
+            }
             if (food == null) return;
             food.gameObject.SetActive(FoodLeft > 0.001f);
-            // 山の高さと広さを減らす（広さは、なくなる前に少しだけ残す）
-            food.localScale = new Vector3(foodScale.x * Mathf.Lerp(0.35f, 1, FoodLeft), foodScale.y * FoodLeft, foodScale.z * Mathf.Lerp(0.35f, 1, FoodLeft));
+            // 最後の分をすくうときも、高さだけでなく広さがゼロへつながる。
+            float breadth = 0.35f * Mathf.Sqrt(FoodLeft) + 0.65f * FoodLeft;
+            food.localScale = new Vector3(foodScale.x * breadth, foodScale.y * FoodLeft, foodScale.z * breadth);
         }
 
         // ---------------- 拍手 ----------------
@@ -465,14 +450,12 @@ namespace Omamagoto.Customer
             }
         }
 
-        /// <summary>動きを、fade 秒かけて切りかえる。startAt は始める所（0〜1。逆に流す動きは 1 から）</summary>
-        void Play(string state, float fade = 0.3f, float startAt = 0f)
+        /// <summary>動きを、fade 秒かけて切りかえる</summary>
+        void Play(string state, float fade = 0.3f)
         {
             postureTarget = PostureFor(state);
             if (animator == null || !animator.isActiveAndEnabled) return;
-            // 手を下ろす動きは、口へ運ぶ動きを逆に流したもの（長さは同じ）
-            string clip = state == GuestMotions.EatDown ? GuestMotions.EatUp : state;
-            animator.CrossFadeInFixedTime(state, fade, 0, startAt * Length(clip, 0f));
+            animator.CrossFadeInFixedTime(state, fade, 0, 0f);
         }
 
         /// <summary>動きの長さ（秒）。見つからなければ fallback</summary>

@@ -136,7 +136,7 @@ namespace Omamagoto.Kitchen
             Vector3 plateMoved = plate != null ? (plate.position - plateStart) * 1000 : Vector3.zero;
             Vector2 plateCenter = new Vector2(KitchenLayout.PlateX + KitchenLayout.PlateWidth / 2 + plateMoved.x,
                 KitchenLayout.PlateY + KitchenLayout.PlateDepth / 2 + plateMoved.z);
-            if (Vector2.Distance(new Vector2(x, y), plateCenter) < r + PlateRadiusMm) top = Mathf.Max(top, PlateTopMm);
+            if (plate != null && Vector2.Distance(new Vector2(x, y), plateCenter) < r + PlateRadiusMm) top = Mathf.Max(top, PlateTopMm); // 皿があるときだけ（12-21 に皿をなくした）
             top /= 1000f;
 
             // 塩・こしょうの入れ物（振るときに動くので、今の形を囲む箱で見る）

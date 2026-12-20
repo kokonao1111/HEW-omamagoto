@@ -1,5 +1,6 @@
 using Omamagoto.Customer;
 using Omamagoto.Events;
+using Omamagoto.Kitchen;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
@@ -220,6 +221,27 @@ namespace Omamagoto.Editor
             };
             Lathe(parent, "Food", food, plateBottom + new Vector3(0, 0, 5.5f), KitchenMaterials.CarrotSkin);
 
+            // 料理（入れた野菜の 3D。2026-12-21）：serve の dish の野菜の半分を、皿に並べる。野菜がわからなければ、上の仮の山
+            var dishFood = new GameObject("DishFood").transform;
+            dishFood.SetParent(parent, false);
+            Vector3 floorMm = plateBottom + new Vector3(0, 0, 5.3f);
+            dishFood.position = KitchenLayout.ToWorld(floorMm.x, floorMm.y, floorMm.z);
+            var view = dishFood.gameObject.AddComponent<DishFoodView>();
+            var serialized = new SerializedObject(view);
+            serialized.FindProperty("mound").objectReferenceValue = parent.Find("Food").gameObject;
+            var list = serialized.FindProperty("models");
+            list.arraySize = 0;
+            foreach (var (item, folder, _, halves, _) in KitchenSceneBuilder.Vegetables)
+            {
+                var model = KitchenSceneBuilder.LoadVegetable(folder, halves);
+                if (model == null) continue;
+                list.arraySize++;
+                var entry = list.GetArrayElementAtIndex(list.arraySize - 1);
+                entry.FindPropertyRelative("item").stringValue = item;
+                entry.FindPropertyRelative("halves").objectReferenceValue = model;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
             // 蓋（クロッシュ）：ステンレスの丸い蓋と、上のつまみ
             var cloche = Group(parent, "Cloche");
             var dome = new[]
@@ -352,6 +374,7 @@ namespace Omamagoto.Editor
                 ("forkTip", FindDeep(bear, "ForkTip")),
                 ("dish", dish),
                 ("food", dish.Find("Food")),
+                ("dishFood", dish.Find("DishFood").GetComponent<DishFoodView>()),
                 ("cloche", dish.Find("Cloche")),
                 ("bubble", bubble),
                 ("effects", FindDeep(bear, "ReactionEffects").GetComponent<ReactionEffects>()));
@@ -545,9 +568,12 @@ namespace Omamagoto.Editor
             label.color = new Color(0.29f, 0.18f, 0.12f);
             label.raycastTarget = false;
 
+            // くまの声（2026-12-21）。声のファイルは Assets/Resources/BearVoice/（docs/くまの声_録音リスト.md）
+            canvasObject.AddComponent<AudioSource>();
+            var voice = canvasObject.AddComponent<GuestVoice>();
             var bubble = canvasObject.AddComponent<SpeechBubble>();
             var head = bear.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head);
-            SetFields(bubble, ("viewCamera", camera), ("anchor", head), ("panel", panel), ("label", label));
+            SetFields(bubble, ("viewCamera", camera), ("anchor", head), ("panel", panel), ("label", label), ("voice", voice));
             return bubble;
         }
     }

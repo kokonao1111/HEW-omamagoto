@@ -68,6 +68,16 @@ namespace Omamagoto.Testing
             Send(new ScreenEvent { Type = EventNames.Serve, Score = score, Comment = comment });
         }
 
+        /// <summary>料理の中身・焼き加減・味も付けて提供する（サーバーの serve と同じ形。2026-12-21）</summary>
+        public void Serve(int score, string comment, string[] dish, string doneness = "good", string salt = "good", string pepper = "good")
+        {
+            Send(new ScreenEvent
+            {
+                Type = EventNames.Serve, Score = score, Comment = comment, Dish = dish,
+                Doneness = doneness, Salt = salt, Pepper = pepper,
+            });
+        }
+
         /// <summary>電子レンジの扉が開いた（true）・閉まった（false）</summary>
         public void Door(bool open)
         {

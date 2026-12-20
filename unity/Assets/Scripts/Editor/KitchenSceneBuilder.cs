@@ -198,7 +198,7 @@ namespace Omamagoto.Editor
         /// 野菜の本番のモデル（Art/Models/Food）。item は items・position の名前。
         /// 長い野菜（lieDown）は、丸ごと版を横に寝かせて置く（モデルは立った向きで入っている）
         /// </summary>
-        static readonly (string item, string folder, string whole, string halves, bool lieDown)[] Vegetables =
+        internal static readonly (string item, string folder, string whole, string halves, bool lieDown)[] Vegetables =
         {
             ("pepper", "green_pepper", "whole_green_pepper", "pepper_halves", false),
             ("broccoli", "broccoli", "whole_broccoli", "broccoli_halves", false),
@@ -212,7 +212,7 @@ namespace Omamagoto.Editor
             ("lettuce", "napa_cabbage", "whole_napa_cabbage", "napa_cabbage_halves", true),
         };
 
-        static GameObject LoadVegetable(string folder, string file)
+        internal static GameObject LoadVegetable(string folder, string file)
         {
             var model = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Art/Models/Food/{folder}/{file}.glb");
             if (model == null) Debug.LogWarning($"野菜のモデルがない：{folder}/{file}.glb");

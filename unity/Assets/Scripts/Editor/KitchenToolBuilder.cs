@@ -19,7 +19,7 @@ namespace Omamagoto.Editor
         public static Result Build(Transform parent)
         {
             BuildBoard(parent);
-            BuildPlate(parent);
+            // 皿は作らない（12-21。本物の台の、電子レンジの前は空いている所なので）
             var result = new Result { Pan = BuildPan(parent) };
             BuildShakers(parent, out result.SaltShaker, out result.PepperShaker);
             return result;
@@ -32,22 +32,6 @@ namespace Omamagoto.Editor
             float w = KitchenLayout.BoardWidth, d = KitchenLayout.BoardDepth, t = KitchenLayout.BoardThickness;
             RoundedBox(parent, "CuttingBoard", new Vector3(x + w / 2, y + d / 2, t / 2), new Vector3(w, d, t), 6,
                 KitchenMaterials.BoardOak, collider: true);
-        }
-
-        /// <summary>直径 150 mm の白い平皿。裏に高台（輪の足）がある</summary>
-        static void BuildPlate(Transform parent)
-        {
-            var parts = new[]
-            {
-                Part(Mm(0, 1), Mm(45, 1)),                                                  // 高台の内側の底
-                Part(Mm(45, 1), Mm(46, 0), Mm(50, 0), Mm(52, 2)),                           // 高台
-                Part(Mm(52, 2), Mm(62, 6), Mm(71, 12), Mm(75, 14.5f)),                      // 裏
-                Part(Mm(75, 14.5f), Mm(76, 15.3f), Mm(75.6f, 16.3f), Mm(74.2f, 16.6f)),     // ふち（丸くする）
-                Part(Mm(74.2f, 16.6f), Mm(70, 14.5f), Mm(60, 8.5f), Mm(50, 5.2f), Mm(44, 4.8f)), // 内側のふち
-                Part(Mm(44, 4.8f), Mm(0, 4.6f)),                                            // 料理をのせる面
-            };
-            Vector3 center = new Vector3(KitchenLayout.PlateX + KitchenLayout.PlateWidth / 2, KitchenLayout.PlateY + KitchenLayout.PlateDepth / 2, 0);
-            Lathe(parent, "Plate", parts, center, KitchenMaterials.PlateGlaze, collider: true);
         }
 
         /// <summary>フライパンの 3D モデル（GLB。直径 260 mm・柄は +X の向きに作ってある）</summary>

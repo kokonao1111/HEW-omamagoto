@@ -101,9 +101,9 @@ namespace Omamagoto.Testing
             // 採点はサーバーがする。ここではテスト用に決まった点数を出す
             if (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame) Serve(80, "good");
             // お客さんの感想を試す（喜ぶ・普通・顔をしかめる）
-            if (keyboard.f5Key.wasPressedThisFrame) Serve(92, "good");
-            if (keyboard.f6Key.wasPressedThisFrame) Serve(60, "bland");
-            if (keyboard.f7Key.wasPressedThisFrame) Serve(35, "too_salty");
+            if (keyboard.f5Key.wasPressedThisFrame) ServeDish(95, "good", new[] { "carrot", "onion" }, "good", "good", "none");
+            if (keyboard.f6Key.wasPressedThisFrame) ServeDish(60, "undercooked", new[] { "eggplant" }, "undercooked", "low", "good");
+            if (keyboard.f7Key.wasPressedThisFrame) ServeDish(45, "too_salty", new[] { "pepper", "broccoli" }, "good", "high", "good");
 
             if (keyboard.mKey.wasPressedThisFrame) ToggleDoor();
             if (keyboard.rKey.wasPressedThisFrame) ResetAll();
@@ -184,6 +184,13 @@ namespace Omamagoto.Testing
 
         /// <summary>提供（serve）。点数とひとことを決めて出す（お客さんの感想を試す）</summary>
         public void Serve(int score, string comment) { StopDemo(); sender.Serve(score, comment); }
+
+        /// <summary>料理の中身・焼き加減・味も付けて提供する（2026-12-21）</summary>
+        public void ServeDish(int score, string comment, string[] dish, string doneness, string salt, string pepper)
+        {
+            StopDemo();
+            sender.Serve(score, comment, dish, doneness, salt, pepper);
+        }
 
         /// <summary>電子レンジの扉を開ける / 閉める（door）</summary>
         public void ToggleDoor() { StopDemo(); sender.Door(!doorOpen); }

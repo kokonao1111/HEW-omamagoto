@@ -280,6 +280,8 @@ func describe(ev ServerEvent) (string, bool) {
 			name = names[e.Level]
 		}
 		return "火 " + name, true
+	case ServeOut:
+		return fmt.Sprintf("提供 %d 点（%s）料理 %v・焼き %s・塩 %s・こしょう %s", e.Score, e.Comment, e.Dish, e.Doneness, e.Salt, e.Pepper), true
 	case ResetOut:
 		return "リセット", true
 	}

@@ -169,7 +169,18 @@ func TestStampedEventsMatchRequirements(t *testing.T) {
 	check(FireOut{Level: 2}, `{ "event": "fire", "level": 2 }`)
 	angle := int32(82)
 	check(FireOut{Level: 2, Angle: &angle}, `{ "event": "fire", "level": 2, "angle": 82 }`)
+	check(ServeOut{Score: 72, Comment: "too_salty"}, `{ "event": "serve", "score": 72, "comment": "too_salty", "dish": [] }`)
+	check(ServeOut{Score: 90, Comment: "good", Dish: []string{"eggplant", "onion"}, Doneness: "good", Salt: "low", Pepper: "good"},
+		`{ "event": "serve", "score": 90, "comment": "good", "dish": ["eggplant", "onion"], "doneness": "good", "salt": "low", "pepper": "good" }`)
 	check(ResetOut{}, `{ "event": "reset" }`)
+}
+
+func TestCameraCounter(t *testing.T) {
+	m := parseCamera(t, `{ "device": "serve-cam", "ts": 1, "seq": 2, "event": "counter", "placed": true }`)
+	eq(t, m.Event, CameraEvent(Counter{Placed: true}))
+	if _, err := ParseCameraMessage(`{ "ts": 1, "seq": 3, "event": "counter" }`); err == nil {
+		t.Fatal("placed が無いのに読めた")
+	}
 }
 
 func TestStampedServerEventMatchesRequirements(t *testing.T) {

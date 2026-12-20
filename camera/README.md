@@ -46,6 +46,7 @@ Web カメラの映像から野菜・包丁・手を認識し、まな板座標�
 | `calibration.py` | 4 隅クリック → 射影変換 → まな板座標 (0〜1)、ゾーン判定 |
 | `logic.py` | 位置イベント、ピース数の多数決、切断・投入の判定 |
 | `sender.py` | WebSocket 送信（自動再接続）。URL 無しならコンソール出力 |
+| `serve_watch.py` | 提供の台に皿を置いたか（2026-12-21）。台の中にかくした iPhone のカメラが上を見て、皿でふさがれて暗いのが 2 秒つづいたら `counter` `placed: true`、明るくもどったら `placed: false` を送る。AI は使わない。テストは `test_serve_watch.py` |
 
 ## 判定のルール（logic.py）
 
@@ -62,6 +63,7 @@ Web カメラの映像から野菜・包丁・手を認識し、まな板座標�
 { "device": "camera", "ts": 1760000002000, "seq": 3, "event": "cut", "item": "carrot", "count": 2 }
 { "device": "camera", "ts": 1760000003000, "seq": 4, "event": "add", "item": "carrot", "zone": "pan", "count": 1 }
 { "device": "camera", "ts": 1760000004000, "seq": 5, "event": "hand", "present": false }
+{ "device": "serve-cam", "ts": 1760000030000, "seq": 1, "event": "counter", "placed": true }
 ```
 
 ## まだ無いもの

@@ -189,6 +189,9 @@ type Swing struct{ Item string }
 // Hand は手が映っているか
 type Hand struct{ Present bool }
 
+// Counter は提供の台に皿が置かれたか（2026-12-21）。台の中のカメラ（serve_watch.py）が、置いた・どけたときに送る
+type Counter struct{ Placed bool }
+
 // Items はカメラに今見えている物の一覧（2026-12-08）。コンロのカメラ（veg_watch.py）が、コンロの上の野菜を送る。
 // zone の上の位置（0〜1）。空なら何も見えていない
 type Items struct {
@@ -309,6 +312,10 @@ func cameraEvent(kind string, f fields) (CameraEvent, error) {
 		var e Hand
 		e.Present, err = need[bool](f, "present")
 		return e, err
+	case "counter":
+		var e Counter
+		e.Placed, err = need[bool](f, "placed")
+		return e, err
 	}
 	return UnknownEvent{}, nil
 }
@@ -364,6 +371,17 @@ type SeasonOut struct {
 type FireOut struct {
 	Level uint8
 	Angle *int32
+}
+
+// ServeOut は提供した（皿を提供の台に置いた）。score は 0〜100、comment は採点のわけ（scoring.go。2026-12-21）。
+// Dish はフライパンに入った野菜（多い順）。Doneness・Salt・Pepper は焼き加減・味の段階（Review）。お客さんが料理ごとの感想を言うのに使う
+type ServeOut struct {
+	Score    int
+	Comment  string
+	Dish     []string
+	Doneness string
+	Salt     string
+	Pepper   string
 }
 
 // ResetOut は最初の状態に戻した
@@ -453,6 +471,20 @@ func eventJSON(ev ServerEvent) any {
 			Level uint8  `json:"level"`
 			Angle *int32 `json:"angle,omitempty"`
 		}{"fire", e.Level, e.Angle}
+	case ServeOut:
+		dish := e.Dish
+		if dish == nil {
+			dish = []string{} // 何も入っていなくても [] にする
+		}
+		return struct {
+			Event    string   `json:"event"`
+			Score    int      `json:"score"`
+			Comment  string   `json:"comment"`
+			Dish     []string `json:"dish"`
+			Doneness string   `json:"doneness,omitempty"`
+			Salt     string   `json:"salt,omitempty"`
+			Pepper   string   `json:"pepper,omitempty"`
+		}{"serve", e.Score, e.Comment, dish, e.Doneness, e.Salt, e.Pepper}
 	case ResetOut:
 		return struct {
 			Event string `json:"event"`
