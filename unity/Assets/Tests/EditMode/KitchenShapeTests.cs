@@ -124,10 +124,11 @@ namespace Omamagoto.Tests
         [Test]
         public void コンロとフライパンの位置()
         {
-            // バーナー（1 口）はコンロ（660 mm から横 230 mm）の真ん中、奥行きの真ん中（8 + 120 mm）。本物のコンロの真ん中（775, 128 mm）。ガステーブルの天板の上面は 90 mm
-            AssertNear(new Vector3(0.775f, 0.090f, 0.128f), KitchenLayout.BurnerCenter);
-            // フライパンは五徳の上（天板 ＋ 34 mm）。左右・奥行きは現実と同じ
-            AssertNear(new Vector3(0.775f, 0.124f, 0.128f), KitchenLayout.PanBottomCenter);
+            // バーナー（1 口）はコンロ（660 mm から横 230 mm）の真ん中、奥行きの真ん中（8 + 120 mm）。本物のコンロの真ん中（775, 128 mm）。
+            // 天板の上面は 5 mm（12-21：台に埋めこんだビルトインにした。前は台に置く箱型で 90 mm）
+            AssertNear(new Vector3(0.775f, 0.005f, 0.128f), KitchenLayout.BurnerCenter);
+            // フライパンは五徳の上（天板 ＋ 30 mm。前は ＋ 34 mm）。左右・奥行きは現実と同じ
+            AssertNear(new Vector3(0.775f, 0.035f, 0.128f), KitchenLayout.PanBottomCenter);
         }
 
         [Test]
