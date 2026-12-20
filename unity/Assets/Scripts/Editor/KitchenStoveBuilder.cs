@@ -7,12 +7,12 @@ using static Omamagoto.Editor.KitchenBuildTools;
 namespace Omamagoto.Editor
 {
     /// <summary>
-    /// ガスコンロ：台に置く、昔ながらの箱型のガステーブル（つまみ式。2026-11-10 に決めた）。
+    /// ガスコンロ：台に埋めこんだビルトインのガスコンロ（つまみ式）。
     /// 2026-11-24：実物のコンロ（横 230 mm）に合わせて、1 口にした（魚焼きグリルは幅に入らないので、なし）。
+    /// 2026-12-21：本物の台はコンロが埋めこみ式なので、台に置く箱型（11-10 に決めた）から、ビルトインにした。
     ///
-    /// - 箱：アイボリーの塗装の鉄板。下にゴムの足
-    /// - 天板：シルバーのホーロー。ふちが少し盛り上がる
-    /// - 前：ステンレスの板に、真ん中のつまみ（回すと火がつく）
+    /// - 天板：黒いガラス。台から少しだけ出る（KitchenLayout.StoveTopZ）。ふちにステンレスの細い枠
+    /// - 前：コンロの真下に、引き出しと並ぶステンレスの板。真ん中のつまみ（回すと火がつく）
     /// - バーナー：受け皿・バーナー（炎口つき）・点火プラグ・鋳物の五徳
     ///
     /// フライパンは五徳の上にのる（底の高さは KitchenLayout.TrivetTopZ）
@@ -20,9 +20,12 @@ namespace Omamagoto.Editor
     public static class KitchenStoveBuilder
     {
         const float Top = KitchenLayout.StoveTopZ;         // 天板の上面（mm）
-        const float FootHeight = 8;                        // 箱の下の、ゴムの足の高さ
-        const float PanelFrontY = KitchenLayout.StoveY - 1; // 前の板の表面（現実の y。mm）
-        const float KnobZ = 47;                            // つまみの真ん中の高さ
+        // コンロの真下（引き出しと同じ面。KitchenRoomBuilder の引き出しの数字）：上に細い黒い帯（つまみ）、その下に白い扉。12-21
+        const float PanelFrontY = KitchenRoomBuilder.DrawerFrontY;  // 帯の表面（現実の y。mm）
+        const float PanelTop = -KitchenRoomBuilder.CounterThickness - KitchenRoomBuilder.DrawerGap; // 帯の上（引き出しの上とそろえる）
+        const float PanelHeight = 70;                               // 帯の高さ
+        const float KnobZ = PanelTop - PanelHeight / 2;             // つまみの真ん中の高さ（帯の真ん中）
+        const float PrintRadius = 28;                               // つまみのまわりの印の半径
         static readonly Vector3 Up = new Vector3(0, 0, 1); // 現実の座標の「上」（z）
 
         /// <summary>作ったもののうち、再生中に動かすもの（炎を出す GasBurnerView を付ける所と、回すつまみ）</summary>
@@ -39,35 +42,29 @@ namespace Omamagoto.Editor
             return new Result { Burner = BuildBurner(stove), Knob = BuildKnob(stove) };
         }
 
-        // ---------------- 箱と天板 ----------------
+        // ---------------- 天板と前の板 ----------------
 
-        /// <summary>箱・ゴムの足・天板（ふちつき）・前の板</summary>
+        /// <summary>天板（黒いガラス・ステンレスの枠）と、コンロの真下の前の板</summary>
         static void BuildBody(Transform stove)
         {
             float x = KitchenLayout.StoveX, y = KitchenLayout.StoveY;
             float w = KitchenLayout.StoveWidth, d = KitchenLayout.StoveDepth;
             float cx = x + w / 2, cy = y + d / 2;
 
-            foreach (var (footX, footY) in new[] { (x + 30, y + 30), (x + w - 30, y + 30), (x + 30, y + d - 30), (x + w - 30, y + d - 30) })
-            {
-                Lathe(stove, "Foot", new[] { Part(Mm(10, 0), Mm(10, 6), Mm(8.5f, FootHeight)) },
-                    new Vector3(footX, footY, 0), KitchenMaterials.Rubber, meshName: "StoveFoot");
-            }
+            // 天板：台の上に、黒いガラスの板（厚さ Top）。物がのるので当たり判定つき
+            RoundedBox(stove, "TopPlate", new Vector3(cx, cy, Top / 2), new Vector3(w, d, Top), 2,
+                KitchenMaterials.GlassTop, collider: true);
+            Vector3[] rim = RoundedLoopMm(cx, cy, Top - 1f, w + 1, d + 1, 3);
+            Sweep(stove, "TopPlateRim", SweepMesh.RoundedRect(2.5f, 2.5f, 0.8f), rim, Up, KitchenMaterials.Stainless, closedPath: true);
 
-            // 箱（前の板の厚さ 3 mm の分だけ、うしろから始める）
-            float boxBottom = FootHeight, boxTop = Top - 6;
-            RoundedBox(stove, "Body", new Vector3(cx, cy + 1, (boxBottom + boxTop) / 2), new Vector3(w - 4, d - 2, boxTop - boxBottom), 5,
-                KitchenMaterials.StoveBody, collider: true);
-
-            // 天板：箱より少し大きいホーローの板。ふちを 1 周、少し盛り上げる
-            RoundedBox(stove, "TopPlate", new Vector3(cx, cy, Top - 3), new Vector3(w + 4, d + 4, 6), 3,
-                KitchenMaterials.StoveTopEnamel, collider: true);
-            Vector3[] rim = RoundedLoopMm(cx, cy, Top - 0.5f, w + 1, d + 1, 5);
-            Sweep(stove, "TopPlateRim", SweepMesh.RoundedRect(5, 4, 1.5f), rim, Up, KitchenMaterials.StoveTopEnamel, closedPath: true);
-
-            // 前の板：ステンレス。つまみとグリルの扉が付く
-            RoundedBox(stove, "FrontPanel", new Vector3(cx, PanelFrontY + 1.5f, 47), new Vector3(w - 12, 3, 66), 1.5f,
-                KitchenMaterials.Stainless);
+            // コンロの真下：天板と同じ黒いガラスの細い帯（つまみが付く。本物のビルトインコンロの操作部のように）と、その下の白い扉。
+            // どちらも引き出しと同じ面で、下のはしは引き出しとそろえる
+            float g = KitchenRoomBuilder.DrawerGap, t = KitchenRoomBuilder.DrawerThickness, cy0 = KitchenRoomBuilder.DrawerCenterY;
+            RoundedBox(stove, "FrontPanel", new Vector3(cx, cy0, KnobZ), new Vector3(w, t, PanelHeight), 2, KitchenMaterials.GlassTop);
+            float doorTop = PanelTop - PanelHeight - g;
+            float doorBottom = KitchenRoomBuilder.DrawerCenterZ - KitchenRoomBuilder.DrawerHeight / 2;
+            RoundedBox(stove, "StoveDoor", new Vector3(cx, cy0, (doorTop + doorBottom) / 2), new Vector3(w, t, doorTop - doorBottom), 2,
+                KitchenMaterials.CabinetWhite);
         }
 
         // ---------------- つまみ ----------------
@@ -114,7 +111,7 @@ namespace Omamagoto.Editor
             ribMesh.CombineMeshes(ribs.ToArray(), mergeSubMeshes: true, useMatrices: true);
             AddLocal(knob, "Ribs", SaveMesh(ribMesh, "StoveKnobRibs"), KitchenMaterials.KnobBlack, Vector3.zero, toFront);
 
-            // 持ち手：縦の棒。上のはしに白い印（形は真上向きに作り、つまみごと KnobOffDegrees 回して「消」＝3 時の向きにする）
+            // 持ち手：縦の棒。上のはしに白い印（形は真上向きに作り、つまみごと KnobOffDegrees 回して「消」の向きにする。12-21 から真上）
             Mesh grip = RoundedBoxMesh.Build(new Vector3(0.010f, 0.034f, 0.014f), 0.0035f, 4);
             AddLocal(knob, "Grip", SaveMesh(grip, "StoveKnobGrip"), KitchenMaterials.KnobBlack, new Vector3(0, 0, -0.022f), Quaternion.identity);
             Mesh mark = RoundedBoxMesh.Build(new Vector3(0.0022f, 0.009f, 0.0006f), 0.0003f, 2);
@@ -123,7 +120,7 @@ namespace Omamagoto.Editor
             return knob;
         }
 
-        /// <summary>つまみのまわりの黒い印：3 時の向きが「消」（白抜きの輪）、そこから右回りに「弱」「中」「強」（だんだん大きい点）</summary>
+        /// <summary>つまみのまわりの白い印：真上が「消」（白抜きの輪）、そこから右回りに「弱」「中」「強」（だんだん大きい点）</summary>
         static void BuildKnobPrint(Transform stove, Vector3 centerMm)
         {
             Mesh offRing = LatheMesh.Build(new[] { Part(Mm(2.6f, 0), Mm(2.6f, 0.3f), Mm(1.6f, 0.3f), Mm(1.6f, 0)) }, 24);
@@ -132,13 +129,15 @@ namespace Omamagoto.Editor
             for (int level = 0; level < GasBurnerShape.KnobDegrees.Length; level++)
             {
                 float rad = GasBurnerShape.KnobDegrees[level] * Mathf.Deg2Rad;
-                var offset = new Vector3(Mathf.Cos(rad), 0, GasBurnerShape.KnobTurnSign * Mathf.Sin(rad)) * 30f; // 前から見て、3 時の向き（右）から KnobTurnSign の向き（右回り）
+                // 前から見て、「消」の向き（KnobOffDegrees。12-21 から真上）から KnobTurnSign の向き（右回り）。x は右・z は上
+                float around = (90 + GasBurnerShape.KnobOffDegrees) * Mathf.Deg2Rad + GasBurnerShape.KnobTurnSign * rad;
+                var offset = new Vector3(Mathf.Cos(around), 0, Mathf.Sin(around)) * PrintRadius;
                 Mesh mesh = level == 0
                     ? offRing
                     : LatheMesh.Build(new[] { Part(Mm(dotRadius[level], 0), Mm(dotRadius[level], 0.3f), Mm(0, 0.3f)) }, 24);
                 pieces.Add((mesh, At(offset, Quaternion.Euler(-90, 0, 0))));
             }
-            Combined(stove, "KnobPrint", centerMm, KitchenMaterials.StovePrint, pieces);
+            Combined(stove, "KnobPrint", centerMm, KitchenMaterials.KnobMark, pieces); // 黒い帯の上なので白（12-21）
         }
 
         /// <summary>入れ物の中に、メッシュを置く（位置と向きは入れ物から見た Unity の値）</summary>

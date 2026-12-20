@@ -37,7 +37,7 @@ namespace Omamagoto.Kitchen
         public const float BurnerX = StoveWidth / 2; // コンロの左端 → バーナーの中心（1 口なので真ん中）
         public const float BurnerRadius = 60;
         public const float PanRadius = 90;   // フライパン（おもちゃ）の半径
-        // 画面では、台に置く箱型のガステーブル（つまみ式）にしたので、フライパンは五徳の上（StoveTopZ・TrivetTopZ）。
+        // 画面のコンロは、台に埋めこんだビルトインのガスコンロ（12-21。本物の台も埋めこみ式）。フライパンは五徳の上（StoveTopZ・TrivetTopZ）。
         // 左右・奥行きの位置は、現実と同じ
 
         // ---- 電子レンジ（おもちゃを置く。左はしの奥。横 240・奥行き 170） ----
@@ -76,13 +76,17 @@ namespace Omamagoto.Kitchen
         public static Vector3 PlateCenter => ToWorld(PlateX + PlateWidth / 2, PlateY + PlateDepth / 2, 0);
 
         /// <summary>
-        /// 画面のガステーブルの天板の上面の高さ（mm）。
-        /// 本物（幅 56 cm・天板まで約 13 cm）を小さくした高さ（2026-11-10 に決めた。1 口・横 230 mm にした 11-24 も、高さはそのまま）
+        /// 画面のコンロの天板（黒いガラス）の上面の高さ（mm）。
+        /// 12-21：本物の台はコンロが埋めこみ式（台と同じ高さ）なので、画面もビルトインのガスコンロにした。
+        /// ガラスの天板は、本物のビルトインのように台から少しだけ出る（前は台に置く箱型で 90 mm）
         /// </summary>
-        public const float StoveTopZ = 90;
+        public const float StoveTopZ = 5;
 
-        /// <summary>五徳の上面＝フライパンの底の高さ（mm）。バーナーと炎の上に、すき間をあける</summary>
-        public const float TrivetTopZ = StoveTopZ + 34;
+        /// <summary>
+        /// 五徳の上面＝フライパンの底の高さ（mm）。バーナー（高さ 22 mm）と炎の上に、すき間をあける。
+        /// 12-21：ビルトインにしたので、天板から 30 mm（前は 34 mm）。台からは 35 mm（前は 124 mm）
+        /// </summary>
+        public const float TrivetTopZ = StoveTopZ + 30;
 
         /// <summary>バーナーの真ん中（天板の上面）</summary>
         public static Vector3 BurnerCenter => ToWorld(StoveX + BurnerX, StoveY + StoveDepth / 2, StoveTopZ);

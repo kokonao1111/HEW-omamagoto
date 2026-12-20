@@ -10,7 +10,7 @@ namespace Omamagoto.Editor
     /// </summary>
     public static class KitchenRoomBuilder
     {
-        const float CounterThickness = 30;  // 天板（人工大理石）の厚さ mm
+        public const float CounterThickness = 30;  // 天板（人工大理石）の厚さ mm
         const float SideExtension = 700;    // 天板と引き出しを、左右にこれだけのばす mm
         const float WallHeight = 1500;      // 壁は天井の近くまでのばす（カメラから壁の上の端が見えないように）
         const float WallExtension = 2000;   // 壁を、左右にこれだけのばす mm
@@ -29,7 +29,7 @@ namespace Omamagoto.Editor
             BuildWall(parent, w, d);
         }
 
-        /// <summary>天板の下：白い引き出しを並べ、それぞれにステンレスの取っ手</summary>
+        /// <summary>天板の下：白い引き出しを並べる（12-21：取っ手はなくした。ユーザー「とってみたいなのいらない」）</summary>
         static void BuildDrawers(Transform parent, float left, float counterWidth, float d)
         {
             float bottom = -KitchenLayout.BaseHeight - 300; // 画面の下にはみ出すので、下に長めにしておく
@@ -38,20 +38,29 @@ namespace Omamagoto.Editor
             RoundedBox(parent, "Cabinet", new Vector3(left + counterWidth / 2, d / 2 + 10, bottom + height / 2), new Vector3(counterWidth - 4, d - 20, height), 0,
                 KitchenMaterials.CabinetWhite, collider: true); // 台の前から落ちた物が当たる（12-07）
 
-            const int drawerCount = 4;
-            const float gap = 4;
-            float drawerWidth = (counterWidth - gap * (drawerCount + 1)) / drawerCount;
-            float drawerHeight = 150;
-            for (int i = 0; i < drawerCount; i++)
+            // 引き出しは、コンロの左に 2 つ・右に 1 つ。コンロの真下は、引き出しと同じ大きさのコンロの前の板（つまみ。KitchenStoveBuilder）。
+            // 12-21：ビルトインのコンロにしたとき、引き出しの前に板を貼ると不自然だったので、本物のように区切りをコンロにそろえた
+            float stoveLeft = KitchenLayout.StoveX, stoveRight = KitchenLayout.StoveX + KitchenLayout.StoveWidth;
+            int number = 0;
+            void Row(float from, float to, int count)
             {
-                float centerX = left + gap + drawerWidth / 2 + i * (drawerWidth + gap);
-                float centerZ = top - gap - drawerHeight / 2;
-                RoundedBox(parent, $"Drawer{i + 1}", new Vector3(centerX, 10, centerZ), new Vector3(drawerWidth, 18, drawerHeight), 2,
-                    KitchenMaterials.CabinetWhite);
-                RoundedBox(parent, $"DrawerHandle{i + 1}", new Vector3(centerX, -8, top - 26), new Vector3(240, 12, 10), 4,
-                    KitchenMaterials.Stainless);
+                float drawerWidth = (to - from - DrawerGap * (count + 1)) / count;
+                for (int i = 0; i < count; i++)
+                {
+                    number++;
+                    float centerX = from + DrawerGap + drawerWidth / 2 + i * (drawerWidth + DrawerGap);
+                    RoundedBox(parent, $"Drawer{number}", new Vector3(centerX, DrawerCenterY, DrawerCenterZ), new Vector3(drawerWidth, DrawerThickness, DrawerHeight), 2,
+                        KitchenMaterials.CabinetWhite);
+                }
             }
+            Row(left, stoveLeft, 2);                     // コンロの前の板（stoveLeft〜stoveRight）とのあいだも DrawerGap あく
+            Row(stoveRight, left + counterWidth, 1);
         }
+
+        // 引き出しの大きさ（mm）。コンロの前の板（KitchenStoveBuilder）も同じ大きさ・同じ面にそろえる
+        public const float DrawerGap = 4, DrawerHeight = 150, DrawerThickness = 18, DrawerCenterY = 10;
+        public const float DrawerCenterZ = -CounterThickness - DrawerGap - DrawerHeight / 2;
+        public const float DrawerFrontY = DrawerCenterY - DrawerThickness / 2; // 引き出しの前の面
 
         /// <summary>奥の壁：天板から 620 mm まで白いタイル、その上はペンキの壁</summary>
         static void BuildWall(Transform parent, float w, float d)
