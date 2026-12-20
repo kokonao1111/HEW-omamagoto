@@ -13,6 +13,7 @@
 #include <esp_mac.h>
 
 #include "ble.h"
+#include "height.h"
 #include "knob.h"
 #include "shake.h"
 #include "tilt.h"
@@ -28,19 +29,63 @@ static float last_intensity = 0;
 static KnobDetector knob;
 static Preferences prefs;
 static bool raw_mode = false;
-enum class Screen { Normal, Tilt };
+enum class Screen { Normal, Tilt, Height };
 static Screen screen = Screen::Normal;
 static PanTilt pan;
 static uint32_t last_tilt_ms = 0;
-static struct { float x, y, z; } accel_bias = {};
+static HeightEstimator::Bias accel_bias = {};
 static bool log_imu = false;
+static HeightEstimator height;
+static const char* const HEIGHT_STATES[] = {"ZEROING", "HOLD", "MOVING", "TIMEOUT", "HIGH G"};
 
-static void setScreen(Screen next) {
+static void setScreen(Screen next, HeightEstimator::Mode mode = HeightEstimator::PAN) {
   screen = next;
   // USB モニターを閉じたときの送信待ち（標準 100 ms）で IMU の読み取りを止めない。
   Serial.setTxTimeoutMs(next == Screen::Normal ? 100 : 2);
+  if (next == Screen::Height) height.reset(mode);
   if (next == Screen::Tilt) pan.reset();
   M5.Display.fillScreen(TFT_BLACK);
+}
+
+static void showHeight(uint32_t now) {
+  auto& d = M5.Display;
+  auto state = height.state();
+  bool valid = state == HeightEstimator::HOLD || state == HeightEstimator::MOVING;
+  d.startWrite();
+  d.setCursor(6, 18);
+  d.setTextSize(2);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  d.print(height.mode() == HeightEstimator::PAN ? "PAN    cm" : "HEIGHT cm");
+  d.setCursor(6, 69);
+  d.setTextSize(3);
+  d.setTextColor(state == HeightEstimator::HOLD ? TFT_GREEN : TFT_YELLOW, TFT_BLACK);
+  if (valid) d.printf("%+6.1f ", height.cm());
+  else d.print("  ---  ");
+  d.setCursor(6, 121);
+  d.setTextSize(2);
+  const char* status = height.autoZeroed() ? "AUTO ZERO" : HEIGHT_STATES[state];
+  d.printf("%-9s", status);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  d.setTextSize(1);
+  d.setCursor(6, 140);
+  if (state == HeightEstimator::IMPACT) {
+    d.printf("%4.2f g > %.1f g       ", height.impactG(), HeightEstimator::max_accel_g);
+  } else {
+    d.print("                    ");
+  }
+  d.setCursor(6, 155);
+  d.printf("%-20s", state == HeightEstimator::ZEROING ? "Keep still for 1s" :
+                      state == HeightEstimator::IMPACT ? "Keep still for 0.5s" :
+                      state == HeightEstimator::TIMEOUT ? "Press A to retry" : "");
+  d.setCursor(6, 197);
+  d.print("A  Set zero");
+  d.setCursor(6, 213);
+  d.print("B  Exit");
+  d.endWrite();
+
+  // 実験値は USB だけに出す。BLE のイベント形式・連番は変えない。
+  if (valid) Serial.printf("height,%lu,%s,%.2f\n", (unsigned long)now, status, height.cm());
+  else Serial.printf("height,%lu,%s,\n", (unsigned long)now, status);
 }
 
 static const char* const LEVEL_NAMES[] = {"OFF", "LOW", "MID", "HIGH"};
@@ -161,9 +206,10 @@ void setup() {
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
   // この個体を 8 方向で静止させたログから、加速度の球の中心を最小二乗で推定。
-  // フライパンの傾きだけで補正し、他の個体や振り・つまみの入力には適用しない。
+  // フライパンの傾きと高さだけで補正し、他の個体や振り・つまみの入力には適用しない。
   if (strcmp(device_id, "AC:27:6E:D3:5C:3C") == 0) {
     accel_bias = {-0.02357f, -0.00082f, -0.00157f};
+    height = HeightEstimator(accel_bias);
   }
 
   M5.Display.setRotation(0);  // 縦向き。USB が下
@@ -189,6 +235,8 @@ void loop() {
   if (M5.BtnB.wasClicked()) setScreen(screen == Screen::Normal ? Screen::Tilt : Screen::Normal);
   if (screen == Screen::Tilt) {
     if (M5.BtnA.wasClicked() && now - last_tilt_ms < 250) pan.setZero();
+  } else if (screen == Screen::Height) {
+    if (M5.BtnA.wasClicked()) height.reset();
   } else if (M5.BtnA.wasClicked()) {
     shake_count = 0;
     last_intensity = 0;
@@ -203,6 +251,8 @@ void loop() {
     if (cmd == 'r') raw_mode = !raw_mode;
     if (cmd == 'v') log_imu = !log_imu;
     if (cmd == 't') setScreen(Screen::Tilt);
+    if (cmd == 'h') setScreen(Screen::Height);
+    if (cmd == 'm') setScreen(Screen::Height, HeightEstimator::MEASURE);
     if (cmd == 'q') setScreen(Screen::Normal);
   }
 
@@ -210,11 +260,15 @@ void loop() {
   if (sensors) {
     auto data = M5.Imu.getImuData();
     auto& a = data.accel;
-    if (screen == Screen::Tilt && (sensors & m5::IMU_Class::sensor_mask_accel)) {
+    if (screen != Screen::Normal && (sensors & m5::IMU_Class::sensor_mask_accel)) {
       auto& w = data.gyro;
-      last_tilt_ms = now;
-      pan.update(data.usec, a.x - accel_bias.x, a.y - accel_bias.y, a.z - accel_bias.z,
-                 w.x, w.y, w.z);
+      if (screen == Screen::Tilt) {
+        last_tilt_ms = now;
+        pan.update(data.usec, a.x - accel_bias.x, a.y - accel_bias.y, a.z - accel_bias.z,
+                   w.x, w.y, w.z);
+      } else {
+        height.update(data.usec, a.x, a.y, a.z, w.x, w.y, w.z);
+      }
       if (log_imu) {
         Serial.printf("imu,%lu,%.6f,%.6f,%.6f,%.3f,%.3f,%.3f\n",
                       (unsigned long)data.usec, a.x, a.y, a.z, w.x, w.y, w.z);
@@ -252,9 +306,10 @@ void loop() {
   }
 
   static uint32_t last_screen = 0;
-  if (now - last_screen >= SCREEN_INTERVAL_MS) {
+  if (now - last_screen >= (screen == Screen::Height && height.returning() ? 33u : SCREEN_INTERVAL_MS)) {
     last_screen = now;
     if (screen == Screen::Tilt) showTilt(now);
+    else if (screen == Screen::Height) showHeight(now);
     else drawScreen();
   }
 }
