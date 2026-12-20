@@ -48,7 +48,18 @@ namespace Omamagoto.Editor
                 float centerZ = top - gap - drawerHeight / 2;
                 RoundedBox(parent, $"Drawer{i + 1}", new Vector3(centerX, 10, centerZ), new Vector3(drawerWidth, 18, drawerHeight), 2,
                     KitchenMaterials.CabinetWhite);
-                RoundedBox(parent, $"DrawerHandle{i + 1}", new Vector3(centerX, -8, top - 26), new Vector3(240, 12, 10), 4,
+                // 取っ手：コンロの前の板（つまみ。12-21 にビルトインにした）と重なる引き出しは、広く空いている側へ短くしてずらす
+                float handleX = centerX, handleWidth = 240;
+                float drawerLeft = centerX - drawerWidth / 2, drawerRight = centerX + drawerWidth / 2;
+                float stoveLeft = KitchenLayout.StoveX, stoveRight = KitchenLayout.StoveX + KitchenLayout.StoveWidth;
+                if (centerX + handleWidth / 2 > stoveLeft && centerX - handleWidth / 2 < stoveRight)
+                {
+                    float leftRoom = stoveLeft - drawerLeft, rightRoom = drawerRight - stoveRight;
+                    bool useLeft = leftRoom >= rightRoom;
+                    handleWidth = Mathf.Min(handleWidth, (useLeft ? leftRoom : rightRoom) - 60);
+                    handleX = useLeft ? (drawerLeft + stoveLeft) / 2 : (stoveRight + drawerRight) / 2;
+                }
+                RoundedBox(parent, $"DrawerHandle{i + 1}", new Vector3(handleX, -8, top - 26), new Vector3(handleWidth, 12, 10), 4,
                     KitchenMaterials.Stainless);
             }
         }
