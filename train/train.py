@@ -17,8 +17,9 @@ RUNS = ROOT / "runs"
 MODELS = ROOT / "models"
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
+    ap.add_argument("--data", type=Path, default=DATA, help="YOLO dataset yaml")
     ap.add_argument("--model", default="yolov8n.pt", help="ベースモデル (yolov8n.pt / yolo11n.pt など)")
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--imgsz", type=int, default=640)
@@ -29,7 +30,7 @@ def main():
     ap.add_argument("--export-only", action="store_true")
     ap.add_argument("--out", default="best", help="書き出す名前（models/<名前>.onnx と <名前>.json）。2026-12-01 に足した。"
                     "best は前からのモデル（包丁・野菜）なので、新しいモデルは別の名前にする（例：kitchen）")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     import torch
     from ultralytics import YOLO
@@ -38,12 +39,12 @@ def main():
     best = RUNS / args.out / "weights" / "best.pt"
 
     if not args.export_only:
-        if not DATA.exists():
-            raise SystemExit(f"{DATA} がありません。先に train/auto_label.py を実行してください")
+        if not args.data.is_file():
+            raise SystemExit(f"{args.data} がありません。先に train/auto_label.py を実行してください")
         print(f"device={device} model={args.model} epochs={args.epochs}")
         model = YOLO(args.model)
         model.train(
-            data=str(DATA),
+            data=str(args.data.resolve()),
             epochs=args.epochs,
             imgsz=args.imgsz,
             batch=args.batch,
@@ -61,7 +62,7 @@ def main():
         raise SystemExit(f"{best} がありません")
 
     model = YOLO(str(best))
-    metrics = model.val(data=str(DATA), imgsz=args.imgsz, device=device, plots=False, verbose=False)
+    metrics = model.val(data=str(args.data.resolve()), imgsz=args.imgsz, device=device, plots=False, verbose=False)
     print(f"\n検証 mAP50={metrics.box.map50:.3f}  mAP50-95={metrics.box.map:.3f}")
 
     onnx_path = Path(model.export(format="onnx", imgsz=args.imgsz, opset=12, simplify=True, dynamic=False))
