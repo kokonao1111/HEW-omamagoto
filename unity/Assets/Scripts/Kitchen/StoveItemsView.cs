@@ -19,7 +19,7 @@ namespace Omamagoto.Kitchen
     ///
     /// フライパンの中に落ちて止まった物は、物理（重さ・重力・すべる・転がる・ぶつかる）で動かす（2026-12-07。マウスのテスト用）。
     /// フライパンを動かす・振る・傾けると、中の物がすべったり転がったりする。届いた位置が動いたら（つかんで動かしたら）、物理をやめる。
-    /// カメラで追跡中の野菜は、同じフレームのパンと野菜の相対位置で動かす。
+    /// カメラで追跡中の野菜は PanContacts で、壁とほかの野菜に重ならないように動かす。
     /// </summary>
     public class StoveItemsView : MonoBehaviour
     {
@@ -98,6 +98,7 @@ namespace Omamagoto.Kitchen
         }
         readonly Dictionary<Transform, uint> trackIds = new Dictionary<Transform, uint>();
         readonly Dictionary<Transform, Vector3> panOffsets = new Dictionary<Transform, Vector3>();
+        readonly PanContacts contacts = new PanContacts();
         readonly Dictionary<Transform, bool> fromCamera = new Dictionary<Transform, bool>();
         readonly Dictionary<Transform, float> lastSeenTimes = new Dictionary<Transform, float>(); // 一覧に最後にあった時刻
         readonly Dictionary<string, float> zoneTimes = new Dictionary<string, float>();
@@ -327,6 +328,7 @@ namespace Omamagoto.Kitchen
             trackIds.TryGetValue(shape, out uint previous);
             if (previous != seen.TrackId)
             {
+                contacts.Forget(shape);
                 yaws.Remove(shape);
                 fallSpeeds.Remove(shape);
                 if (shape.TryGetComponent(out CookablePiece piece))
@@ -380,6 +382,7 @@ namespace Omamagoto.Kitchen
 
         void HideAll()
         {
+            contacts.Clear();
             ignoringPan.Clear(); // かくすと、フライパンとぶつからない設定は消える（Unity のきまり）
             foreach (var list in shown.Values)
             {
@@ -461,11 +464,13 @@ namespace Omamagoto.Kitchen
                 if (shape.localScale != scale) shape.localScale = scale;
             }
             FindPan();
+            contacts.BeginFrame();
             foreach (var pair in targets)
             {
                 Transform shape = pair.Key;
                 if (!shape.gameObject.activeSelf)
                 {
+                    contacts.Forget(shape);
                     ignoringPan.Remove(shape); // かくすと、ぶつからない設定は消える（Unity のきまり）
                     StopPhysics(shape);
                     if (pan != null && shape.TryGetComponent(out CookablePiece gone)) pan.Forget(gone); // カメラの物は物理なしで焼いていた
@@ -477,10 +482,15 @@ namespace Omamagoto.Kitchen
                 }
                 if (!uprights.ContainsKey(shape)) uprights[shape] = shape.rotation;
                 // 盛りつけで皿へ飛んでいる・皿にのっている物は、さわらない（フライパンにもどさない）
-                if (Flight.IsFlying(shape.gameObject)) continue;
-                if (pan != null && shape.TryGetComponent(out CookablePiece served) && Contains(pan.OnPlate, served)) continue;
+                if (Flight.IsFlying(shape.gameObject) ||
+                    (pan != null && shape.TryGetComponent(out CookablePiece served) && Contains(pan.OnPlate, served)))
+                {
+                    contacts.Forget(shape);
+                    continue;
+                }
                 Vector3 target = pair.Value;
                 bool anchored = panOffsets.TryGetValue(shape, out Vector3 offset) && pan != null && pan.Present;
+                if (!anchored) contacts.Forget(shape);
                 bool inPan = anchored || (!trackIds.ContainsKey(shape) && pan != null && IsInPan(target));
                 bool camera = fromCamera.TryGetValue(shape, out bool seenByCamera) && seenByCamera;
                 if (camera)
@@ -499,17 +509,15 @@ namespace Omamagoto.Kitchen
                     StopPhysics(shape);
                 }
                 if (!restRotations.ContainsKey(shape)) restRotations[shape] = shape.rotation;
-                // カメラ追跡中の野菜でパンを押さない。
+                // カメラ追跡中は PanContacts で接触を解く。物理エンジンとの二重補正でパンを押さない。
                 IgnorePanCollision(shape, inPan || camera);
                 // 横になっている物は、形のいちばん下が、下の物の上にのる高さにする（12-07）
                 lifts.TryGetValue(shape, out float lift);
                 Vector3 placed = target + Vector3.up * lift;
+                if (anchored || trackIds.ContainsKey(shape)) TurnToSeenYaw(shape);
                 if (anchored)
                 {
-                    // パン自体の補間は PanView で行う。野菜には相対移動だけを加え、もう一度遅らせない。
-                    float radius = Mathf.Max(0, PanUsableRadiusMm / 1000f - ThinRadiusOf(shape));
-                    shape.position = pan.transform.position + Vector3.ClampMagnitude(offset, radius)
-                        + Vector3.up * (0.0035f + lift);
+                    contacts.Add(shape, offset, followSeconds);
                     fallSpeeds[shape] = 0;
                 }
                 else if (trackIds.ContainsKey(shape))
@@ -521,15 +529,18 @@ namespace Omamagoto.Kitchen
                         Vector3 delta = outside - pan.transform.position;
                         delta.y = 0;
                         Vector3 normal = delta.sqrMagnitude > 1e-9f ? delta.normalized : Vector3.right;
-                        float clearance = KitchenLayout.PanRadius / 1000f + ThinRadiusOf(shape);
+                        float clearance = KitchenLayout.PanRadius / 1000f + PanContacts.InwardReach(shape, normal);
                         if (delta.magnitude < clearance)
                             outside = pan.transform.position + normal * clearance;
                     }
                     outside.y = KitchenLayout.StoveSurfaceZ(outside.x * 1000, outside.z * 1000) / 1000f + lift;
                     shape.position = outside;
                 }
-                else Follow(shape, placed);
-                TurnToSeenYaw(shape);
+                else
+                {
+                    Follow(shape, placed);
+                    TurnToSeenYaw(shape);
+                }
                 if (camera)
                 {
                     // カメラの物は、物理にしないまま焼ける（フライパンの中なら、焼ける物に入れる）
@@ -544,6 +555,7 @@ namespace Omamagoto.Kitchen
                 fallSpeeds.TryGetValue(shape, out float falling);
                 if (inPan && pan.IsResting && falling == 0 && Vector3.Distance(shape.position, placed) < 0.003f) StartPhysics(shape, target);
             }
+            if (pan != null) contacts.Resolve(pan.transform.position);
         }
 
         /// <summary>
