@@ -73,14 +73,15 @@ OPEN_CLICK_NAMES = ["開けた扉の、蝶番の側のはし", "開けた扉の�
 # f キー：電子レンジの前の空いている所の 4 すみ（料理する人から見た向き。12-15。センターのカメラに写らないので、こちらで見る）
 FRONT_CLICK_NAMES = ["電子レンジの前の所：左手前", "電子レンジの前の所：右手前", "電子レンジの前の所：右奥", "電子レンジの前の所：左奥"]
 FRONT_ZONE = "microwave_front"  # Unity へ送る items の zone。x・y はこの所の中の 0〜1（x：人の左 → 右、y：手前 → 奥）
-FRONT_ITEMS = ("broccoli", "carrot", "lettuce", "pepper")  # この所で送る物（学習モデルのクラスの名前）
+FRONT_ITEMS = ("broccoli", "carrot", "lettuce", "pepper", "eggplant", "onion")  # この所で送る物（学習モデルのクラスの名前）。12-21：kitchen7 にしたので、ナス・玉ねぎも足した
 FRONT_MIN_CONF = 0.4
 FRONT_SEND_SECONDS = 0.1  # items を送る間かく（Unity は 1 秒届かないと消す）
 FRONT_SIZE_MM = (240, 170)  # この所の 横（電子レンジの横幅）・奥行き（台の手前から電子レンジの手前の面まで）mm。向きの角度用（12-15）
 FRONT_COLOR = (255, 255, 0)  # 画面にかく色（水色。センターの「空いている所」と同じ）
 # 見つけた物を画面に出すときの色（BGR。veg_watch.py と同じ色・包丁は紫）
 SEEN_COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255),
-               "lettuce": (120, 255, 160), "knife": (255, 0, 255)}
+               "lettuce": (120, 255, 160), "knife": (255, 0, 255),
+               "eggplant": (250, 166, 215), "onion": (72, 212, 255)}  # ナス・玉ねぎは tools/preview_pair.py と同じ色
 CENTER_CALIB = CONFIG_DIR / "calib_cam4.json"  # センターのカメラの位置合わせ。そこに写る所の物は送らない（センターが送るので。12-15）
 FOLLOW_SECONDS = 1.0  # これだけおきに、カメラのずれを計算し直す
 DARK_VALUE = 75  # テープの印：これより暗い所を「黒」とする（0〜255）
