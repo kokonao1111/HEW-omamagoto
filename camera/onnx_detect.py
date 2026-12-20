@@ -28,7 +28,7 @@ DEVICE_NAMES = {"DmlExecutionProvider": "GPU (DirectML)", "CUDAExecutionProvider
 class OnnxDetector:
     """models/*.onnx を読み、フレームから見つけた物のリスト（Det）を返す"""
 
-    def __init__(self, model_path, conf=0.4, use_gpu=True):
+    def __init__(self, model_path, conf=0.4, use_gpu=True, *, cpu_threads=None):
         providers = ["CPUExecutionProvider"]
         available = ort.get_available_providers()
         if use_gpu:
@@ -37,7 +37,13 @@ class OnnxDetector:
                 if name in available:
                     providers.insert(0, (name, option) if option else name)
                     break
-        self.session = ort.InferenceSession(str(model_path), providers=providers)
+        options = None
+        if cpu_threads is not None:
+            # 同じカメラで2モデルを動かすときにスレッド同士でCPUを奪い合わないようにする。
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = cpu_threads
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
         self.device = DEVICE_NAMES.get(self.session.get_providers()[0], "CPU")
         self.input_name = self.session.get_inputs()[0].name
         self.size = self.session.get_inputs()[0].shape[2]  # 正方形（640 など）
