@@ -41,3 +41,5 @@ dataset/photos/
 !.claude/
 .claude/*
 !.claude/skills/
+
+dataset/eggplant_onion/
