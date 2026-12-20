@@ -1,0 +1,7 @@
+{
+  "imgsz": 640,
+  "classes": [
+    "pan"
+  ],
+  "base": "weights/yolov8n.pt"
+}
