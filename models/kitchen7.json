@@ -1,0 +1,13 @@
+{
+  "imgsz": 640,
+  "classes": [
+    "broccoli",
+    "carrot",
+    "knife",
+    "lettuce",
+    "pepper",
+    "eggplant",
+    "onion"
+  ],
+  "base": "runs/kitchen_v2/weights/best.pt"
+}

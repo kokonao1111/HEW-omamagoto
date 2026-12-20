@@ -22,6 +22,33 @@ Unity を作る PC の Claude が、やったことを書く。新しいもの�
 
 ## 記録
 
+### 2026-12-20 main に合わせた・7 種類の学習（kitchen7）・チームの 12-20 の変更を読んだ
+
+- main に合わせた：`feature/fire-flashy`（#29 でマージ済み・GitHub では消えている）を main の最新 654a590 まで進めてから、手元の `main` も最新にして切りかえた。手元の `feature/fire-flashy` は消した。手元の `unity/ProjectSettings/EditorSettings.asset` の 1 行（`m_EnterPlayModeOptions` 1 → 0）は、まだ残してある（戻すかはユーザーが決める）。
+- **7 種類の学習（kitchen7）**：`train/kitchen7.py`（#41）で、kitchen_v2 の続きから、5 種類 ＋ ナス・玉ねぎを学習した。
+  - 写真用のリポジトリ `HEW-omamagoto-photos` を、となりのフォルダーに clone した（読むだけ）。`.venv` に `pyyaml` が入っていなかったので入れた。
+  - 数：前からの写真 学習 11,914 枚・確認 2,102 枚。ナス・玉ねぎは各 100 枚（学習 80 枚 × 8 回くり返し・確認 20 枚）。
+  - 気をつけること：ナス・玉ねぎの写真は、こばだいさんの家の白い台に 1 個ずつ置いて、続けて撮ったもの。学習用と確認用がほぼ同じ見た目なので、ナス・玉ねぎの点は高く出やすい。本番のキッチンのカメラ（フライパンの中・手で持つ・ほかの野菜といっしょ）の写真はまだない。
+  - 途中で電源が切れて、39 回目で止まった。`runs/kitchen7/weights/last.pt` から続けた。Windows では `if __name__ == "__main__":` の中で `YOLO("runs/kitchen7/weights/last.pt").train(resume=True, device=0, workers=2)` を呼ぶ（外で呼ぶと、写真を読む係が起動できずに止まる）。続けたあとは `train/train.py --export-only --out kitchen7 --data dataset/kitchen7/data.yaml --model runs/kitchen_v2/weights/best.pt --device 0` で書き出し、`train/kitchen7.py --compare --device 0` で種類ごとにくらべる。
+  - 結果（60 回まで終わった。`models/kitchen7.onnx`・`kitchen7.json` ができた）：種類ごとの mAP50（kitchen_v2 → kitchen7）は ブロッコリー 0.976 → 0.978・にんじん 0.971 → 0.975・包丁 0.936 → 0.934・レタス 0.993 → 0.993・ピーマン 0.991 → 0.994・ナス 0.995・玉ねぎ 0.995、全体 0.973 → 0.981（mAP50-95 は 0.829 → 0.884）。⚠（0.02 より下がった・0.8 より低い）は出なかった。包丁が 0.002 下がっただけで、前の 5 種類は同じかよくなった。kitchen_v2 は前の確認用（5 種類）、kitchen7 はそれにナス・玉ねぎ 40 枚を足した確認用で測った
+  - ユーザー「新しくしたaiのほうが点が高かったのでそれに変更してください」：`models/kitchen.onnx`・`kitchen.json` を kitchen7 にした（ブランチ `feature/kitchen7-model`）。カメラ（`main.py`・`veg_watch.py`・`side_watch.py`）は起動し直すと 7 種類で見る。もどすときは `models/kitchen_v2.onnx`・`kitchen_v2.json` を `kitchen.onnx`・`kitchen.json` にコピーする。電子レンジの前（`door_watch.py` の `FRONT_ITEMS`）は 4 種類だけ送るので、ナス・玉ねぎはそこには出ない（`camera/` は変えていない）。
+- サーバーを main の中身でビルドし直した（`server/omamagoto-server.exe`。git には入らない）。12-15 のビルドには、傾き（`tilt`）・野菜の番号（`trackId`・`inPan`）が入っていなかった。
+- **チームの 12-20 の変更**（こばだいさん。#30〜#38。くわしくは各 README）：
+  - フライパン専用のモデル `models/pan_20261220_181415.onnx`（`pan` だけ。丸い所だけを囲む）と、撮影・学習の道具（`tools/shoot_stove.py`・`train/stove.py`・`docs/フライパン専用YOLO.md`）。
+  - `veg_watch.py --pan-sync`：野菜とフライパンを同じ映像から探し、野菜を何個でも番号（`trackId`）付きで追う（`camera/pan_sync.py`）。フライパンの中の物は `inPan` 付きで、Unity はフライパンの真ん中からのずれで置く。位置合わせは別のファイル（`camera/captures/stove_cam<番号>.json`）で、`veg_stove.json` は使わない。「コンロのあたりだけ送る」はないので、README では main.py を閉じて 1 台でためす。
+  - ナス・玉ねぎ専用のモデル `models/test_eggplant_onion(_320).onnx` と、指やフライパンでかくれたときに色で補う `camera/pair_pan.py`。
+  - Unity：`StoveItemsView` が番号で同じ物につなぐ。フライパンの中は `PanContacts`（物理ではなく、壁・ほかの野菜とめりこまないように計算）。`PanView` は M5 の傾き（`tilt`・`pitch`・`roll`）で傾く（最大 75 度・0.6 秒とぎれたら水平）。`StatusOverlay` の左上に M5 と Unity の角度。
+  - M5：傾き（B で傾き画面・A で 0 度）と、高さの実験（Unity には送らない）。`server/config.toml` の 1 台目（`AC:27:6E:D3:5C:3C`）は `pan` になった。**つまみ（火）に使うときは `knob` にもどしてサーバーを起動し直す**。
+- **12-21 からの方針**（ユーザーとこばだいさんが決めた。`docs/2026-12-21_カメラ認識の設計方針.md`）：
+  - センターとコンロの境界線をやめて、見つけた物 1 個ずつに、カメラをまたいでも同じ ID を付ける。種類は何コマ分・何台分かの多数決で決める。
+  - カメラの役割：真上（センター・コンロ）＝場所・種類・ID。真横＝高さと「かくれただけか、本当に消えたか」。
+  - AI は 3 つ：① 7 種類を見つける（kitchen7）・② 切り抜いて確かめる（取り違えが残ったら）・④ フライパン（できている）。③ ID と多数決は、ふつうのプログラム（サーバーの予定）。
+  - カメラをまたいで同じ物と決めるには、全部のカメラの位置を「台の上の mm」にそろえる。センター（`calib_cam4.json`。台＝電子レンジの横から）と、いつものコンロ（`veg_stove.json` → 本物のコンロの mm）は直せる。`--pan-sync` は直せない（コンロの中の 0〜1 だけ）。
+  - 本物のコンロは丸い板なので、コンロのカメラの 4 すみは「丸いコンロに外から接する四角」のすみを、だいたいで押す（ユーザーが決めた。テープは使わない）。センターでフライパンの所を押すときも同じ四角にする。定規でコンロの直径と真ん中の位置（台の左手前から）を測れれば、ずれが小さくなる。
+  - 展示の PC は、こばだいさんの Mac（M5 Pro）の予定（だめならデスクトップ）。Windows だけの工夫（EMEET を MSMF で開く・`win_fast.py`）は Mac では効かない。
+- まだ確かめていないこと：main に合わせてから、Unity で再生していない（12-15 の変更と、こばだいさんの `PanContacts`・傾きがいっしょに動くか）。テストもまだ（コミットの前に走らせる）。
+- 次にやること：kitchen7 を使うか決める → Unity で再生して確かめる → 12-21 の ID のためし（`camera/`・サーバーをだれが作るかは、ユーザーとこばだいさんが決める）。
+
 ### 2026-12-15 Unity のまな板・コンロを、本物の台の場所に合わせた・学習を始めた
 
 - ユーザー：「空いてるところとかエリア決めたから、Unity もそれに合わせてほしい」。ユーザーと決めた：まな板は場所も大きさも合わせる。本物のコンロは丸い板だけなので、**Unity のコンロはガスコンロの見た目のまま、場所だけ合わせる**。

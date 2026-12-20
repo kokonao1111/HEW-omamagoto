@@ -5,7 +5,9 @@
     "carrot",
     "knife",
     "lettuce",
-    "pepper"
+    "pepper",
+    "eggplant",
+    "onion"
   ],
-  "base": "yolov8n.pt"
+  "base": "runs/kitchen_v2/weights/best.pt"
 }
