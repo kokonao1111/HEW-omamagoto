@@ -4,6 +4,8 @@
 > `tools/shoot.py`（家・台で撮る）→ `tools/send_photos.py`（写真用のリポジトリに送る）→ `train/kitchen_train.py`（学習する）。
 > どれも `tools/` のファイルをダブルクリックすれば動く。下は、前からの方法（`dataset/raw/` に写真を入れて `auto_label.py`）。
 
+> **ナス・玉ねぎを足す（2026-12-20）**：`train/kitchen7.py` が、kitchen_v2 の写真（`dataset/yolo`）と写真用のリポジトリのナス・玉ねぎを合わせて、kitchen_v2 の続きから 7 種類で学習する。kitchen_v2 を学習した Windows の PC で `.venv\Scripts\python.exe train\kitchen7.py --train --device 0`。できるのは `models/kitchen7.onnx`（自動では使われない）。
+
 スマホで撮ったおもちゃの写真から、野菜・包丁を「位置つき」で見つける検出モデルを作る手順。
 
 ## 1. 写真を撮る
