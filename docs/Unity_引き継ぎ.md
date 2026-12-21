@@ -16,6 +16,15 @@
 
 ### 0.1 ひとことで
 
+> **2026-12-21 昼**：センターとコンロの共通 ID・投票は、こばだいが main に入れた（`--shared-ids`。`camera/README.md`）。**7 種類の AI（kitchen.onnx）は、この台のナスを見つけない**（家の写真だけで学習したため）→ コンロのカメラで台の上のナス・玉ねぎを撮って、学習し直している。コンロの `--pan-sync` が DirectML で落ちるのを直した（`onnx_detect.py` の `DML_LOCK`）。撮影の道具が台のモードで落ちるのを直し、玉ねぎを撮れるようにした。ブランチ `fix/gpu-lock-and-shoot`。
+>
+> **2026-12-21 夕方**（くわしくは作業記録）：
+> - 学習は **8 回目（8/40）で止めてある**（重かったため）。続きは `runs/kitchen7/weights/last.pt` から（ultralytics の resume）。
+> - **カメラの番号がずれた**（電子レンジのカメラをぬいたため）：センター 0 番（`main.py --camera 0 --calib camera/config/calib_cam4.json --width 640 --height 360 --no-swing --snapshot camera/captures --shared-ids`）・コンロ 3 番（`veg_watch.py --camera 3 --shared-ids --calib camera/captures/stove_cam4.json`）。
+> - 共通 ID の精度：センターもフライパンからの位置（緑のふち・`inPan`）で追う・コンロとセンターの切りかえをなめらかに（`panHeld`・600 ms）・速くふっても分かれない（フライパンからの位置でくらべる・`apart`）・にんじんが 2 つ／レタスが消えるのを直した（種類ちがいは番号を信用しない・フライパンの中は 1 秒残す）。
+> - コンロのカメラの向きを変えて、まな板も映るようにした → **V でまな板の 4 すみもクリック**（8 点で計算）。まだ：置いてセンターとのずれをくらべる。
+> - M5（`omamagoto-5C3C`）を **つまみ（knob）** にした（`server/config.toml`）。強さの境目を **弱 15・中 180・強 270 度**に（Unity と M5）・回しているあいだも角度を送る（M5）。**M5 への書きこみはまだ**（USB でつないで `cd device; pio run -t upload`）。
+>
 > **2026-12-21**：本物の台に合わせて、コンロを**台に埋めこんだビルトインのガスコンロ**にした（黒いガラスの天板は台から 5 mm・フライパンの底は台から 35 mm〔前は 124 mm〕・つまみは台の下の板）。高さは `KitchenLayout.StoveTopZ`・`TrivetTopZ` で決まる。電子レンジの前にもナス・玉ねぎを出すようにした（`door_watch.py` の `FRONT_ITEMS`）。電子レンジの前の皿をなくした（本物の台は空いている所）。**提供**：お客さんの台の中にかくした iPhone が、皿でふさがれて暗くなったら `camera/serve_watch.py` が `counter` を送り、サーバーが採点（`server/scoring.go`。塩・こしょう・焼き加減。仮のレシピ）して `serve` を出す → くまが食べて感想を言う（サーバーと Unity でつながるのを確かめた。本物の iPhone ではまだ）。くまは、料理の中身（`dish`）・焼き加減・塩こしょう・好み（`GuestTaste`：ニンジン・たまねぎが好き、ピーマンがにがて）で、料理ごとの感想を順番に言う（`Customer/GuestReview.cs`）。料理の写真はキッチン台のカメラで撮る（まだ作っていない）。くまの食べ方は、ユーザーが作った新しい版（`GuestBearMeal`・`GuestBearFace`。表情はメニュー「Omamagoto → くまの表情を更新」）にした。皿の上は入れた野菜の 3D（`DishFoodView`）、待っている間のひとこと、点数で食べ方を変える（おいしい＝はやく多く、まずい＝ゆっくり 4 割残す）。くまの声は、人が録った部品をつなぐ（`GuestVoice`。録るものは `docs/くまの声_録音リスト.md`。ファイルは `Assets/Resources/BearVoice/`。まだ 1 こも録っていない）。つなぎ目が不自然なので、人の声を AI（Style-Bert-VITS2。`C:\Users\naohiro.hal\sbv2`）に学習させて 1 文まるごと作るのを、ためす予定（台本は `docs/くまの声_学習用の台本.md`）。くわしくは作業記録の 12-21。
 >
 > **2026-12-20**：main に合わせた（#30〜#41 が入った）。7 種類（5 種類 ＋ ナス・玉ねぎ）の学習 `train/kitchen7.py` を回した（mAP50 0.973 → 0.981。ユーザーの決定で `models/kitchen.onnx` を kitchen7 に入れかえた。もどすときは `kitchen_v2.onnx`）。チーム（こばだいさん）の 12-20 の変更：フライパン専用のモデル（`models/pan_20261220_181415.onnx`）、`veg_watch.py --pan-sync`（野菜を何個でも番号 `trackId` 付きで追う・フライパンの中は `inPan`）、Unity の `PanContacts`（フライパンの中の野菜の当たり）と、M5 の傾きでフライパンが傾く（`tilt`）。**M5 の 1 台目は `pan`（傾き）になったので、つまみ（火）に使う日は `server/config.toml` を `knob` にもどす**。サーバーは main の中身でビルドし直した。**12-21 から**：センターとコンロの境界線をやめて、カメラをまたいで同じ ID を付け、種類は多数決で決める方針をためす（`docs/2026-12-21_カメラ認識の設計方針.md`）。そのために全部のカメラの位置を台の上の mm にそろえる。main に合わせてから、Unity での再生とテストはまだ。くわしくは作業記録の 12-20。
