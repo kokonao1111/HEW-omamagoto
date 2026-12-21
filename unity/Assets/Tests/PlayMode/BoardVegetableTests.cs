@@ -58,6 +58,21 @@ namespace Omamagoto.Tests
             viewObject.SetActive(true);
         }
 
+        [UnityTest]
+        public IEnumerator SharedFrameReplacesTheInitialBoardVegetable()
+        {
+            yield return null;
+            Assert.AreEqual(1, view.Root.childCount);
+            var camera = new LocalEventSender("server", routerObject.GetComponent<EventRouter>());
+            camera.Items("table", new SeenItem { Item = "pepper", TrackId = 3, X = 440, Y = 120 });
+            yield return null;
+            Assert.IsNull(view.Item);
+            Assert.AreEqual(0, view.Root.childCount);
+            sender.Reset();
+            yield return null;
+            Assert.AreEqual(0, view.Root.childCount);
+        }
+
         [TearDown]
         public void TearDown()
         {

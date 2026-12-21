@@ -41,7 +41,8 @@ type stamp struct{ ts, seq uint64 }
 type zoneItem struct{ zone, item string }
 
 type Kitchen struct {
-	config Config
+	tracker tableTracker
+	config  Config
 	// デバイスごとに、最後に受け付けた (ts, seq)
 	last map[string]stamp
 	// 調味料ごとの合計グラム数
@@ -74,6 +75,7 @@ type Kitchen struct {
 
 func NewKitchen(config Config) *Kitchen {
 	return &Kitchen{
+		tracker:    newTableTracker(config.Tracking),
 		config:     config,
 		last:       map[string]stamp{},
 		seasoning:  map[Role]float64{},
@@ -243,6 +245,13 @@ func (k *Kitchen) HandleCamera(source uint64, msg CameraMessage) Handled {
 		return accepted(AddOut{Item: e.Item, Zone: e.Zone, Count: e.Count})
 	case Swing:
 		return accepted(SwingOut{Item: e.Item})
+	case cameraFrame:
+		out, ok := k.tracker.update(source, e)
+		if !ok {
+			return accepted()
+		}
+		k.seePan(Items{Zone: out.Zone, Items: out.Items})
+		return accepted(out)
 	case Items:
 		// コンロのカメラが見ている野菜の一覧。そのまま Unity へ（2026-12-08。前は知らない種類として捨てていた）
 		k.seePan(e)
@@ -281,6 +290,7 @@ func (k *Kitchen) Reset() []ServerEvent {
 	clear(k.pieces)
 	clear(k.zones)
 	clear(k.inPan)
+	k.tracker = newTableTracker(k.config.Tracking)
 	k.heat, k.heatFrom = 0, k.clock()
 	return append([]ServerEvent{ResetOut{}}, k.Sync()...)
 }

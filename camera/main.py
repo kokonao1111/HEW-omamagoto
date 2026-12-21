@@ -42,6 +42,7 @@ from knife_angle import knife_ends  # noqa: E402
 from logic import GameLogic  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import IN_PAN, PanFinder, pan_distance  # noqa: E402
+from pan_sync import CenterMapping, PanTracker, best_per_kind, observation_frame  # noqa: E402
 from swing_detect import SwingDetector  # noqa: E402
 from veg_orient import SteadyAngle, carrot_axis  # noqa: E402
 from sender import Sender  # noqa: E402
@@ -148,6 +149,7 @@ def main():
     ap.add_argument("--conf", type=float, default=0.4)
     ap.add_argument("--server", default=None, help="ws://host:port（省略時はコンソール出力）")
     ap.add_argument("--calib", default=None, help="キャリブレーション JSON（既定: camera/config/calib_cam<N>.json）")
+    ap.add_argument("--shared-ids", action="store_true", help="Go サーバーでコンロと野菜の ID を共有する")
     ap.add_argument("--rate", type=float, default=20, help="位置送信の上限 回/秒")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
@@ -190,7 +192,11 @@ def main():
     hands = HandDetector() if not args.no_hand else None
     logic = GameLogic()
     sender = Sender(args.server)
+    tracker = PanTracker(shared=True) if args.shared_ids else None
+    mapping = CenterMapping(calib)
     print(f"モデル: {args.model}  クラス: {list(detector.names.values())}  入力: {w}x{h}")
+    if tracker and not calib.has_table:
+        print("共通 ID: 台の位置合わせが未設定です。C で台の 4 隅を指定してください（現在はまな板の位置から換算）。")
     if calib.is_default:
         print("キャリブレーション未設定: 画面全体をまな板として動かします。c キーで設定してください")
 
@@ -231,6 +237,7 @@ def main():
         t0 = time.time()
         dets = detector(frame, crop)
         dets = keep_right_colors(frame, dets)  # 色が合わない枠を捨てる（フライパンの持ち手を一瞬ピーマンとまちがえた。12-01）
+        raw_veg = [d for d in dets if d.cls in model_veg] if tracker else []
         dets = steady(dets)                     # 野菜は、続けて 2 回見えたときだけ使う（一瞬だけのまちがいを捨てる。包丁はすぐ使う）
         timing["包丁"] = time.time() - t0
         t0 = time.time()
@@ -249,8 +256,8 @@ def main():
 
         for ev in events:
             if ev["event"] == "position":
-                if veg_detector is None and ev.get("item") != "knife":
-                    continue  # 野菜の位置は、下で「まな板の上の 1 つ」だけ送る
+                if (tracker or veg_detector is None) and ev.get("item") != "knife":
+                    continue  # 野菜の位置は下でまとめて送る
                 if now - last_pos_sent < 1 / args.rate and ev.get("visible", True):
                     continue
             else:
@@ -272,7 +279,7 @@ def main():
         t0 = time.time()
         if veg_detector is None:
             veg = [d for d in dets if d.cls in model_veg]  # 包丁と同じモデルで見た野菜
-        elif frame_index % 3 == 0:  # ピーマン・ブロッコリーは 3 回に 1 回
+        elif tracker or frame_index % 3 == 0:  # ピーマン・ブロッコリーは 3 回に 1 回
             veg = veg_detector(frame)
         timing["野菜"] = time.time() - t0
         t0 = time.time()
@@ -285,7 +292,16 @@ def main():
                 pan = None
                 pan_finder.last = None
         timing["鍋"] = time.time() - t0
-        if calib.has_table:
+        ids = {}
+        if tracker:
+            # 固定境界で切らず、コンロとの重複は Go で照合する。包丁・切断判定は従来どおり。
+            if veg_detector is None:
+                veg = raw_veg
+            candidates = best_per_kind(veg, 0, multi=True)
+            on_board, labels_seen, _ = tracker.update(frame, candidates, None, mapping, None, now)
+            ids = {id(d): f"#{label['trackId']} " for d, label in zip(on_board, labels_seen)}
+            sender.send(observation_frame("center", int(now * 1000), mapping, on_board, labels_seen, hands=hand_list))
+        elif calib.has_table:
             # 台の 4 すみを決めたとき（12-08）：まな板の外でも、台の上の野菜なら本物と同じ場所に出す。
             # コンロの上（とその手前）はコンロのカメラ（veg_watch.py）の受け持ちなので送らない（同じ野菜が 2 つ出ないように）
             if any(is_counter(k) for k in calib.corners):
@@ -305,13 +321,13 @@ def main():
             on_board = [d for d in veg if calib.is_default or calib.zone_of(d.center) == "board"]
         # フライパンの中に見える野菜は、コンロのカメラ（veg_watch.py）の受け持ちなので送らない。
         # 送ると、同じ野菜が Unity のまな板とフライパンの両方に出た（12-01）
-        if pan is not None:
+        if not tracker and pan is not None:
             on_board = [d for d in on_board if pan_distance(pan, d.center) >= IN_PAN]
-        if calib.is_default:
+        if not tracker and calib.is_default:
             # 位置合わせがまだのときは、映像のはしで切れている野菜は送らない（たいてい、まな板の外。
             # 左はしに少し写ったフライパンの中のレタスを、まな板の野菜として送っていた。12-01）。位置合わせ（c）をすれば、まな板の 4 隅の中だけになる
             on_board = [d for d in on_board if d.x1 > 3 and d.y1 > 3 and d.x2 < w - 3 and d.y2 < h - 3]
-        if on_board:
+        if not tracker and on_board:
             d = max(on_board, key=lambda d: d.conf)  # Unity のまな板には 1 つだけ出るので、いちばん自信のある物
             u, v = calib.to_board(d.center)
             if not calib.has_table:
@@ -358,13 +374,13 @@ def main():
             zone = calib.zone_of(d.center) or "-"
             mm = calib.to_table(d.center)
             where = f" 台 {mm[0]:.0f},{mm[1]:.0f}mm" if mm else ""  # 台の上の位置（台の 4 すみを決めたとき）
-            labels.append((f"{d.cls} {d.conf:.2f} ({u:.2f},{v:.2f}) {zone}{where}", (d.x1, max(0, d.y1 - 26)), color))
+            labels.append((f"{ids.get(id(d), '')}{d.cls} {d.conf:.2f} ({u:.2f},{v:.2f}) {zone}{where}", (d.x1, max(0, d.y1 - 26)), color))
         for d in veg:
             if veg_detector is None:
                 continue  # 包丁と同じモデルの結果なので、上で描いた
             color = COLORS.get(d.cls, DEFAULT_COLOR)
             cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 3)
-            labels.append((f"{d.cls} {d.conf:.2f} {calib.zone_of(d.center) or '-'}", (d.x1, max(0, d.y1 - 26)), color))
+            labels.append((f"{ids.get(id(d), '')}{d.cls} {d.conf:.2f} {calib.zone_of(d.center) or '-'}", (d.x1, max(0, d.y1 - 26)), color))
         PanFinder.draw(view, pan)
         for (cx, cy), (x1, y1, x2, y2) in hand_list:
             cv2.rectangle(view, (int(x1), int(y1)), (int(x2), int(y2)), (255, 255, 0), 1)

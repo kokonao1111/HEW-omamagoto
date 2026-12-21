@@ -10,7 +10,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from detect import Det
 from pan_detect import Pan, PanFinder
-from pan_sync import PanTracker
+from calibration import Calibration
+from pan_sync import CenterMapping, PanTracker, observation_frame
 from veg_watch import StoveMapping, best_per_kind, pan_offset_uv, pan_relative_uv
 
 
@@ -62,6 +63,41 @@ class PanSyncTests(unittest.TestCase):
         self.assertEqual(len({it['trackId'] for it in items}), 3)
         self.assertFalse(any(it.get('inPan') for it in items))
         self.assertEqual(len(self.send(.1, None, group)), 3)
+
+    def test_wrong_label_keeps_local_id(self):
+        self.send(0, None, [veg(360, kind="eggplant")])
+        initial = self.send(.05, None, [veg(370, kind="eggplant")])
+        wrong = self.send(.10, None, [veg(380, kind="onion")])
+        final = self.send(.15, None, [veg(390, kind="eggplant")])
+        self.assertEqual([i["trackId"] for i in initial + wrong + final], [1, 1, 1])
+        self.assertAlmostEqual(wrong[0]["x"], .38)
+
+    def test_shared_center_and_stove_coordinates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calib = Calibration(Path(tmp) / "center.json", (900, 340))
+            calib.corners["table"] = [(0, 340), (900, 340), (900, 0), (0, 0)]
+            calib._update_homography()
+            center = CenterMapping(calib)
+            self.mapping.corners = [(0, 240), (230, 240), (230, 0), (0, 0)]
+            snapshots = []
+            for name, mapping, group in [
+                ("center", center, [veg(460, 210), veg(700, 210)]),
+                ("stove", self.mapping, [veg(-200, 118), veg(40, 118)]),
+            ]:
+                tracker = PanTracker(shared=True)
+                tracker.update(self.frame, group, None, mapping, None, 1)
+                visible, labels, _ = tracker.update(self.frame, group, None, mapping, None, 1.05)
+                hands = [((700, 210), (670, 190, 740, 240))] if name == "center" else []
+                event = observation_frame(name, 1050, mapping, visible, labels, hands=hands)
+                self.assertEqual(event["capturedAt"], 1050)
+                self.assertEqual([i["trackId"] for i in event["items"]], [1, 2])
+                self.assertEqual(event["items"][1].get("occluded", False), name == "center")
+                snapshots.append([(i["x"], i["y"]) for i in event["items"]])
+                visible, labels, held = tracker.update(self.frame, [], None, mapping, None, 1.1)
+                self.assertEqual(len(held), 2)
+                self.assertEqual(observation_frame(name, 1100, mapping, visible, labels)["items"], [])
+            self.assertEqual(snapshots[0], [(460, 130), (700, 130)])
+            self.assertEqual(snapshots[0], snapshots[1])
 
     def test_per_kind_limit_and_duplicate_boxes(self):
         dets = [veg(350), veg(351), veg(400), veg(500, kind="lettuce")]

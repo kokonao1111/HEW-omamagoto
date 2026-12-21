@@ -23,6 +23,8 @@ class Sender:
             if event.get("event") != "position":  # 位置は多いので画面にだけ出す
                 print(json.dumps(msg, ensure_ascii=False))
             return
+        if event.get("event") == "observations" and not self.connected:
+            return  # 再接続後に切断中の古い位置をまとめて再生しない
         try:
             self.q.put_nowait(json.dumps(msg, ensure_ascii=False))
         except queue.Full:

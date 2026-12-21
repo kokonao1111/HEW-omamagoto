@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # カメラの試しの道具を、決まった順番で起動する（Mac・Linux 用。Windows は tools/start_cameras.ps1）。2026-12-01
 #
+#   ./tools/start_cameras.sh --shared-ids                    # 先に server/ で go run . を起動
 #   ./tools/start_cameras.sh                                 # 扉 1・センター 3・コンロ 2（書かなければこの番号）
 #   ./tools/start_cameras.sh --door none --center 0 --veg 1   # 扉を見ないとき
 #   ./tools/start_cameras.sh --center 1                       # センターがないとき、扉のカメラ 1 をセンターの位置に置いて使う
@@ -21,11 +22,13 @@ DOOR=1
 CENTER=3
 VEG=2
 SIDE=none
+SHARED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --door) DOOR="$2"; shift 2 ;;
     --center) CENTER="$2"; shift 2 ;;
     --veg) VEG="$2"; shift 2 ;;
+    --shared-ids) SHARED=--shared-ids; shift ;;
     --side) SIDE="$2"; shift 2 ;;
     -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "わからない指定：$1（--door・--center・--veg・--side）"; exit 1 ;;
@@ -60,7 +63,16 @@ start_tool() {
 }
 
 # 1. 扉（サーバーを兼ねる）か、サーバーだけ。9000 番が開くまで待つ
-if [ "$DOOR" = "none" ] || [ "$DOOR" = "$CENTER" ] || [ "$DOOR" = "$VEG" ]; then
+if [ -n "$SHARED" ]; then
+  if ! (echo > /dev/tcp/127.0.0.1/9000) 2>/dev/null; then
+    echo "共通 ID には Go サーバーが必要です。server/ で go run . を起動してください。"
+    exit 1
+  fi
+  started=0  # Go が既に待ち受けている
+  if [ "$DOOR" != "none" ] && [ "$DOOR" != "$CENTER" ] && [ "$DOOR" != "$VEG" ]; then
+    start_tool door 5 camera/door_watch.py --camera "$DOOR" --tape --server ws://localhost:9000/camera
+  fi
+elif [ "$DOOR" = "none" ] || [ "$DOOR" = "$CENTER" ] || [ "$DOOR" = "$VEG" ]; then
   start_tool relay 3 camera/relay_server.py && started=1 || started=0
 else
   start_tool door 5 camera/door_watch.py --camera "$DOOR" --tape && started=1 || started=0
@@ -74,14 +86,14 @@ fi
 # 2. センター（学習モデルの読み込みに時間がかかる）
 if [ "$CENTER" != "none" ]; then
   if [ "$SIDE" != "none" ]; then
-    start_tool center 20 camera/main.py --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures --no-swing  # 振り下ろしは真横だけ
+    start_tool center 20 camera/main.py $SHARED --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures --no-swing  # 振り下ろしは真横だけ
   else
-    start_tool center 20 camera/main.py --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures
+    start_tool center 20 camera/main.py $SHARED --camera "$CENTER" --server ws://localhost:9000/camera --snapshot camera/captures
   fi
 fi
 # 3. コンロの野菜
 if [ "$VEG" != "none" ]; then
-  start_tool veg 15 camera/veg_watch.py --camera "$VEG"
+  start_tool veg 15 camera/veg_watch.py $SHARED --camera "$VEG"
 fi
 # 4. 真横（振り下ろし）
 if [ "$SIDE" != "none" ]; then

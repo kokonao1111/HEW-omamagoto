@@ -26,7 +26,8 @@ param(
     [string]$Door = "1",    # 扉のカメラ（none = 扉を見ない）
     [string]$Center = "3",  # センター（まな板）のカメラ
     [string]$Veg = "2",     # コンロのカメラ（none = コンロを見ない）
-    [string]$Side = "none"  # 真横のカメラ（camera\side_watch.py。振り下ろしを見る。none = 使わない）
+    [string]$Side = "none",  # 真横のカメラ（camera\side_watch.py。振り下ろしを見る。none = 使わない）
+    [switch]$SharedIds   # 先に server/ で go run . を起動。仮サーバーは使わない
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -56,7 +57,15 @@ function Start-Tool($name, $arguments, $waitSeconds) {
 
 # 1. 扉（サーバーを兼ねる）。9000 番が開くまで待つ。
 #    カメラ 1 をセンターに使うときは、扉の道具は動かさず、サーバーだけの道具を動かす
-if ($Door -eq "none" -or $Door -eq $Center -or $Door -eq $Veg) {
+if ($SharedIds) {
+    if (-not (Test-NetConnection 127.0.0.1 -Port 9000 -InformationLevel Quiet)) {
+        throw "共通 ID には Go サーバーが必要です。server/ で go run . を起動してください。"
+    }
+    $serverStarted = $false
+    if ($Door -ne "none" -and $Door -ne $Center -and $Door -ne $Veg) {
+        Start-Tool "door" @("camera\door_watch.py", "--camera", "$Door", "--tape", "--server", "ws://localhost:9000/camera") 5 | Out-Null
+    }
+} elseif ($Door -eq "none" -or $Door -eq $Center -or $Door -eq $Veg) {
     $serverStarted = Start-Tool "relay" @("camera\relay_server.py") 3
 } else {
     $serverStarted = Start-Tool "door" @("camera\door_watch.py", "--camera", "$Door", "--tape") 5
@@ -70,12 +79,15 @@ if ($serverStarted) {
 # 2. センター（学習モデルの読み込みに時間がかかる）
 if ($Center -ne "none") {
     $centerArgs = @("camera\main.py", "--camera", "$Center", "--server", "ws://localhost:9000/camera", "--snapshot", "camera\captures")
+    if ($SharedIds) { $centerArgs += "--shared-ids" }
     if ($Side -ne "none") { $centerArgs += "--no-swing" }  # 振り下ろしは真横のカメラだけが送る
     Start-Tool "center" $centerArgs 20 | Out-Null
 }
 # 3. コンロの野菜
 if ($Veg -ne "none") {
-    Start-Tool "veg" @("camera\veg_watch.py", "--camera", "$Veg") 15 | Out-Null
+    $vegArgs = @("camera\veg_watch.py", "--camera", "$Veg")
+    if ($SharedIds) { $vegArgs += "--shared-ids" }
+    Start-Tool "veg" $vegArgs 15 | Out-Null
 }
 # 4. 真横（振り下ろし）
 if ($Side -ne "none") {

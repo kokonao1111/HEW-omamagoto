@@ -122,13 +122,16 @@ namespace Omamagoto.Kitchen
             wholeRoot.position = targetPosition;
         }
 
+        bool sharedItems;
+
         void Start()
         {
-            if (!string.IsNullOrEmpty(startItem)) Show(startItem);
+            if (!sharedItems && !string.IsNullOrEmpty(startItem)) Show(startItem);
         }
 
         void OnEnable()
         {
+            router.OnItems += HandleItems;
             router.OnPosition += HandlePosition;
             router.OnCut += HandleCut;
             router.OnAdd += HandleAdd;
@@ -138,6 +141,7 @@ namespace Omamagoto.Kitchen
 
         void OnDisable()
         {
+            router.OnItems -= HandleItems;
             router.OnPosition -= HandlePosition;
             router.OnCut -= HandleCut;
             router.OnAdd -= HandleAdd;
@@ -151,6 +155,18 @@ namespace Omamagoto.Kitchen
         }
 
         // ---------------- イベント ----------------
+
+        void HandleItems(ScreenEvent e)
+        {
+            if (e.Zone != StoveItemsView.SharedZone || e.Device != "server") return;
+            sharedItems = true;
+            if (item == null) return;
+            // 台全体は StoveItemsView が担当。起動時の野菜や直前の単体表示を残さない。
+            Clear(false);
+            item = null;
+            isCut = false;
+            goneAt = -1;
+        }
 
         void HandlePosition(ScreenEvent e)
         {
