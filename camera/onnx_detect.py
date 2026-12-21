@@ -7,6 +7,8 @@ camera/detect.py（ultralytics を使う）と同じ形の結果（Det）を返�
   どれもなければ CPU で動く。
 """
 import ast
+from contextlib import nullcontext
+import threading
 
 import cv2
 import numpy as np
@@ -14,6 +16,7 @@ import onnxruntime as ort
 
 from detect import Det
 
+DML_LOCK = threading.Lock()  # DirectML のモデルを同時に動かさないための順番待ち
 IOU_THRESHOLD = 0.5  # 同じ物に重なった枠を 1 つにまとめるときの重なり具合
 # 上から順に、使えるものを 1 つ使う
 GPU_PROVIDERS = [
@@ -45,6 +48,10 @@ class OnnxDetector:
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.session = ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
         self.device = DEVICE_NAMES.get(self.session.get_providers()[0], "CPU")
+        # DirectML は、2 つのモデルを別々のスレッドで同時に動かすと落ちる（--pan-sync の野菜とフライパン。2026-12-21）。
+        # GPU で計算する所だけ、順番待ちにする（前後の画像の準備などは、今までどおり同時に動く）
+        dml = self.session.get_providers()[0] == "DmlExecutionProvider"
+        self._run_lock = DML_LOCK if dml else nullcontext()
         self.input_name = self.session.get_inputs()[0].name
         self.size = self.session.get_inputs()[0].shape[2]  # 正方形（640 など）
         metadata = self.session.get_modelmeta().custom_metadata_map
@@ -53,7 +60,8 @@ class OnnxDetector:
 
     def __call__(self, frame):
         image, scale, pad_x, pad_y = self._letterbox(frame)
-        output = self.session.run(None, {self.input_name: image})[0][0]  # (4 + クラスの数, 候補の数)
+        with self._run_lock:
+            output = self.session.run(None, {self.input_name: image})[0][0]  # (4 + クラスの数, 候補の数)
         boxes, scores, classes = self._decode(output)
         if len(boxes) == 0:
             return []
