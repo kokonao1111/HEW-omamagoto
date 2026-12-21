@@ -43,8 +43,10 @@ from logic import GameLogic  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import IN_PAN, PanFinder, pan_distance  # noqa: E402
 from pan_sync import CenterMapping, PanTracker, best_per_kind, observation_frame  # noqa: E402
+from pan_yolo import YoloPanFinder, resolve_pan_model  # noqa: E402
 from swing_detect import SwingDetector  # noqa: E402
 from veg_orient import SteadyAngle, carrot_axis  # noqa: E402
+from veg_watch import pan_offset_uv  # noqa: E402
 from sender import Sender  # noqa: E402
 import util  # noqa: E402
 from util import draw_lines, draw_text  # noqa: E402
@@ -151,6 +153,9 @@ def main():
     ap.add_argument("--calib", default=None, help="キャリブレーション JSON（既定: camera/config/calib_cam<N>.json）")
     ap.add_argument("--shared-ids", action="store_true", help="Go サーバーでコンロと野菜の ID を共有する")
     ap.add_argument("--rate", type=float, default=20, help="位置送信の上限 回/秒")
+    ap.add_argument("--pan-model", default=None,
+                    help="フライパン専用の学習モデル（省略すると models/pan_日時.onnx のいちばん新しいもの）。opencv で前の方法")
+    ap.add_argument("--pan-conf", type=float, default=0.4, help="フライパン専用の学習モデルの自信の下限")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--no-hand", action="store_true", help="手検出を使わない")
@@ -184,7 +189,16 @@ def main():
     if args.veg_model is None and not model_veg:
         args.veg_model = str(ROOT / "models" / "test_green.onnx")
     veg_detector = OnnxDetector(args.veg_model, args.veg_conf) if args.veg_model else None
-    pan_finder = PanFinder(robust=True)  # robust：持ち手が奥の黒い物につながっても見つける（12-15）
+    # フライパン：コンロのカメラと同じ専用の学習モデル（models/pan_日時.onnx のいちばん新しいもの）で見る（12-21）。
+    # センターの映像でも自信 0.94 で見つけた。--pan-model opencv で前の OpenCV にもどせる
+    pan_path = resolve_pan_model(ROOT / "models", args.pan_model, True)
+    pan_is_yolo = pan_path is not None
+    if pan_is_yolo:
+        pan_finder = YoloPanFinder.load(pan_path, args.pan_conf)
+        print("フライパン専用の学習モデル:", pan_path.name, pan_finder.detector.device)
+    else:
+        pan_finder = PanFinder(robust=True)  # robust：持ち手が奥の黒い物につながっても見つける（12-15）
+        print("フライパン: OpenCV")
     print("野菜のモデル:", (list(veg_detector.names.values()), veg_detector.device) if veg_detector else f"包丁と同じ {model_veg}")
     swing = SwingDetector(h)
     swing_last = None  # 振り下ろしを見ている点（前のフレーム）
@@ -283,24 +297,35 @@ def main():
             veg = veg_detector(frame)
         timing["野菜"] = time.time() - t0
         t0 = time.time()
-        if frame_index % 5 == 0:  # フライパンは、ほとんど動かないので 5 回に 1 回
-            # 学習モデルが見つけた野菜・包丁は、フライパンとまちがえない（こい緑のピーマンを選んでいた。12-01）
-            boxes = [(d.x1, d.y1, d.x2, d.y2) for d in list(dets) + list(veg)]
-            pan = pan_finder(frame, region=table_region(calib), now=now, exclude=boxes)
+        # フライパンは 5 回に 1 回（OpenCV）。専用の学習モデルは軽いので 2 回に 1 回（まな板のほうへ動かしたとき、なめらかに追う。12-21）
+        # 共通 ID のときは毎回（野菜と同じ画像のフライパンでないと、速くふったとき「フライパンからの位置」がずれる。12-21）
+        if frame_index % (1 if pan_is_yolo and tracker else 2 if pan_is_yolo else 5) == 0:
+            if pan_is_yolo:
+                pan = pan_finder(frame, now=now)
+            else:
+                # 学習モデルが見つけた野菜・包丁は、フライパンとまちがえない（こい緑のピーマンを選んでいた。12-01）
+                boxes = [(d.x1, d.y1, d.x2, d.y2) for d in list(dets) + list(veg)]
+                pan = pan_finder(frame, region=table_region(calib), now=now, exclude=boxes)
             if pan is not None and not pan_on_table(calib, pan):
                 # 電子レンジの側面の暗い所などを、一瞬フライパンとまちがえた（12-15）。前の位置も忘れる（その近くを優先しないように）
                 pan = None
                 pan_finder.last = None
         timing["鍋"] = time.time() - t0
         ids = {}
+        in_pan = []  # フライパンの中の野菜（画面に線を引く）
         if tracker:
             # 固定境界で切らず、コンロとの重複は Go で照合する。包丁・切断判定は従来どおり。
             if veg_detector is None:
                 veg = raw_veg
             candidates = best_per_kind(veg, 0, multi=True)
-            on_board, labels_seen, _ = tracker.update(frame, candidates, None, mapping, None, now)
-            ids = {id(d): f"#{label['trackId']} " for d, label in zip(on_board, labels_seen)}
-            sender.send(observation_frame("center", int(now * 1000), mapping, on_board, labels_seen, hands=hand_list))
+            # フライパンの中の野菜は、コンロのカメラと同じく「フライパンからの位置」で追う（フライパンを動かすと一緒に動く。12-21）
+            on_board, labels_seen, _ = tracker.update(frame, candidates, pan, mapping, pan_offset_uv, now)
+            ids = {id(d): f"#{label['trackId']} " + ("IN " if label.get("inPan") else "")
+                   for d, label in zip(on_board, labels_seen)}
+            in_pan = [d for d, label in zip(on_board, labels_seen) if label.get("inPan")]
+            # フライパンも送る（コンロのカメラに見えない、まな板のほうへ動かしたとき用。どちらを使うかはサーバーが決める。12-21）
+            sender.send(observation_frame("center", int(now * 1000), mapping, on_board, labels_seen,
+                                          hands=hand_list, pan=pan, pan_held=getattr(pan_finder, "held", False)))
         elif calib.has_table:
             # 台の 4 すみを決めたとき（12-08）：まな板の外でも、台の上の野菜なら本物と同じ場所に出す。
             # コンロの上（とその手前）はコンロのカメラ（veg_watch.py）の受け持ちなので送らない（同じ野菜が 2 つ出ないように）
@@ -381,7 +406,11 @@ def main():
             color = COLORS.get(d.cls, DEFAULT_COLOR)
             cv2.rectangle(view, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)), color, 3)
             labels.append((f"{ids.get(id(d), '')}{d.cls} {d.conf:.2f} {calib.zone_of(d.center) or '-'}", (d.x1, max(0, d.y1 - 26)), color))
-        PanFinder.draw(view, pan)
+        # 学習モデルのフライパンは緑（コンロのカメラと同じ色）。中の野菜はフライパンの真ん中と線でつなぐ
+        PanFinder.draw(view, pan, color=(100, 235, 105) if pan_is_yolo else (0, 140, 255))
+        if pan is not None:
+            for d in in_pan:
+                cv2.line(view, tuple(map(int, pan.center)), tuple(map(int, d.center)), (60, 210, 255), 2)
         for (cx, cy), (x1, y1, x2, y2) in hand_list:
             cv2.rectangle(view, (int(x1), int(y1)), (int(x2), int(y2)), (255, 255, 0), 1)
             cv2.circle(view, (int(cx), int(cy)), 8, (255, 255, 0), -1)

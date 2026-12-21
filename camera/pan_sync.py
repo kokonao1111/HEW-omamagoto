@@ -32,8 +32,11 @@ class CenterMapping:
         x, y = self.to_mm(point)
         return (x - STOVE_X_MM) / STOVE_WIDTH, y / (STOVE_Y + STOVE_DEPTH)
 
+    # フライパンからの位置（pan_offset_uv）で使う。センターは台の mm から直接なので、ずれ合わせ前・後の区別がない（12-21）
+    to_stove_raw = to_stove
 
-def observation_frame(camera, captured_at, mapping, detections, labels, pan=None, hands=()):
+
+def observation_frame(camera, captured_at, mapping, detections, labels, pan=None, hands=(), pan_held=False):
     """今回の実測だけ。種類は投票前の生の候補、位置はパン内の相対補正後。"""
     items = []
     for d, label in zip(detections, labels, strict=True):
@@ -46,6 +49,9 @@ def observation_frame(camera, captured_at, mapping, detections, labels, pan=None
     event = dict(event="observations", camera=camera, capturedAt=captured_at, items=items)
     if pan is not None:
         event["pan"] = table_mm(*mapping.to_stove(pan.center))
+        if pan_held:
+            # 見失って前の位置を送っている。サーバーは、もう片方のカメラが見ていればそちらを使う（12-21）
+            event["panHeld"] = True
     return event
 
 
@@ -110,9 +116,10 @@ class PanTracker:
             for j, (d, uv, offset) in enumerate(observations):
                 du, dv = uv[0] - u, uv[1] - v
                 cost = hypot(du - t.velocity[0] * dt, dv - t.velocity[1] * dt)
-                # 種類の違いは小さなペナルティ。誤認した 1 枚でも位置を更新する。
+                # 種類の違いはペナルティ。ほぼ同じ所なら、誤認した 1 枚でも位置を更新する。
+                # 12-21：0.045 だと、動かしているあいだレタスを見失った 1 枚で、近くのにんじんにレタスの番号を付けた
                 if t.kind != d.cls:
-                    cost += 0.045
+                    cost += 0.18
                 if cost < 0.24 + dt:
                     pairs.append((cost, i, j))
         used, matched = set(), {}

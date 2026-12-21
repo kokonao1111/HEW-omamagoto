@@ -120,13 +120,15 @@ class StoveMapping:
     4 隅をクリックしてあればその四角を、なければ映像全体を天板とし、向き（orientation）で回す・裏返す。
     4 隅を決めたときの映像を覚えておき、カメラが動いたら 4 隅を自動でずらす（follow_camera）"""
 
-    def __init__(self, frame_size, local_config=None):
+    def __init__(self, frame_size, local_config=None, real_stove=False):
         self.width, self.height = frame_size
         self.config_path = local_config or CONFIG_PATH
         self.reference_path = (local_config.with_name(local_config.stem + "_reference.png")
                                if local_config else REFERENCE_PATH)
         # 4 すみでかこんだ本物のコンロの、台の上の 4 すみ（mm。左手前・右手前・右奥・左奥）。センターの位置合わせ（k）から（12-15）
-        self.real_mm = None if local_config else load_real_stove_mm()
+        # 12-21：共通 ID（real_stove）でも使う。使わないと 4 すみを Unity のコンロ（230 × 240 mm）とみなして、
+        # 位置が 1.5 倍に出て、センターと同じ野菜が 57〜128 mm ずれ、別の物（2 つ目）になった
+        self.real_mm = load_real_stove_mm() if real_stove or not local_config else None
         self._unit_to_mm = None
         if self.real_mm is not None:
             self._unit_to_mm = cv2.getPerspectiveTransform(np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]), np.float32(self.real_mm))
@@ -487,7 +489,8 @@ def main():
         from camera_source import source_name
         config = args.calib or SNAPSHOT_PATH.parent / f"stove_cam{source_name(args.camera)}.json"
     mapping = StoveMapping((int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width,
-                            int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height), config)
+                            int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height), config,
+                           real_stove=args.shared_ids)  # 共通 ID は台の本物の mm で（12-21）
     if args.shared_ids:
         mapping.anchor = None  # 共通座標に固定中心への補正は使わない
         if mapping.corners is None:
@@ -602,7 +605,8 @@ def main():
                     sent.append({"item": "pan", "x": round(pu, 3), "y": round(pv, 3)})
         if args.shared_ids:
             # labels と同じく今回見えた物だけ送る。見失い中の保持は Go が行う。
-            sender.send(observation_frame("stove", captured_at, mapping, detections, items, pan))
+            sender.send(observation_frame("stove", captured_at, mapping, detections, items, pan,
+                                          pan_held=getattr(pan_finder, "held", False)))
         else:
             sender.send({"event": "items", "zone": "stove", "items": sent})
 
