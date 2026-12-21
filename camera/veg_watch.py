@@ -132,6 +132,13 @@ class StoveMapping:
         self._unit_to_mm = None
         if self.real_mm is not None:
             self._unit_to_mm = cv2.getPerspectiveTransform(np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]), np.float32(self.real_mm))
+        # まな板の 4 すみ（mm。センターの位置合わせの board から）と、映像の上のまな板の 4 すみ（v でクリック）。
+        # 12-21：カメラの向きを変えてまな板も映るようにしたら、コンロの 4 すみだけでは、まな板の上が 6〜9 cm ずれた
+        # （コンロから遠いほど、クリックの小さなずれが大きくなる）→ コンロとまな板の 8 点で計算する
+        self.board_mm = load_real_zone_mm("board") if self.real_mm is not None else None
+        self.reference_board = None
+        self.board = None
+        self._pixel_to_mm = None  # (コンロとまな板の画素, 変換) 8 点のときだけ
         self.orientation = 1 if local_config else 0  # 0〜7（4 通りの回転 × 裏返すかどうか）
         self.reference_corners = None  # 4 隅を決めたときの [左手前, 右手前, 右奥, 左奥]（画素）
         self.corners = None  # 今のカメラの向きでの 4 隅（reference_corners をカメラのずれの分だけずらしたもの）
@@ -153,6 +160,8 @@ class StoveMapping:
         self.aligned_ok = transform is not None
         if transform is not None:
             self.corners = transform_points(self.reference_corners, transform)
+            if self.reference_board is not None:
+                self.board = transform_points(self.reference_board, transform)
 
     def _remember_reference(self, frame):
         self.reference_path.parent.mkdir(parents=True, exist_ok=True)
@@ -179,11 +188,33 @@ class StoveMapping:
 
     def to_mm(self, point):
         """映像の画素 → 台の上の (x mm, y mm)（台の左手前が原点。x 右・y 奥）。本物のコンロの mm がなければ、天板 230 × 240 mm とみなす"""
+        transform = self._eight_point_transform()
+        if transform is not None:
+            x, y = cv2.perspectiveTransform(np.float32([[point]]), transform)[0][0]
+            return float(x), float(y)
         a, b = self.to_stove_raw(point)
         if self._unit_to_mm is None:
             return STOVE_X_MM + a * STOVE_TOP_MM[0], STOVE_Y + b * STOVE_TOP_MM[1]
         x, y = cv2.perspectiveTransform(np.float32([[[a, b]]]), self._unit_to_mm)[0][0]
         return float(x), float(y)
+
+    def _eight_point_transform(self):
+        """コンロとまな板の 8 点から、画素 → 台の mm の変換（まな板をクリックしていなければ None）。4 すみが動いたときだけ作り直す"""
+        if self.corners is None or self.board is None or self.board_mm is None or self.real_mm is None:
+            return None
+        pixels = [tuple(p) for p in list(self.corners) + list(self.board)]
+        if self._pixel_to_mm is None or self._pixel_to_mm[0] != pixels:
+            transform, _ = cv2.findHomography(np.float32(pixels), np.float32(self.real_mm + self.board_mm))
+            self._pixel_to_mm = (pixels, transform)
+        return self._pixel_to_mm[1]
+
+    def set_board(self, board, frame=None):
+        """まな板の 4 すみ（左手前・右手前・右奥・左奥の画素）を決める。frame を渡すと、今の映像を基準にし直す"""
+        if frame is not None:
+            self.reference_corners = [list(p) for p in self.corners]  # 基準の映像を今のにするので、コンロの 4 すみも今の位置に
+            self._remember_reference(frame)
+        self.reference_board = self.board = board
+        self.save()
 
     def set_anchor(self, raw_point):
         """今の位置（合わせる前の u, v）を、フライパンの真ん中にする"""
@@ -233,13 +264,18 @@ class StoveMapping:
         """4 隅を決める（None なら映像全体に戻す）。frame を渡すと、その映像を「4 隅を決めたときの映像」として覚える"""
         self.reference_corners = corners
         self.corners = corners
-        if corners is not None and frame is not None:
+        if corners is None:
+            self.reference_board = self.board = None
+        elif frame is not None:
+            if self.board is not None:
+                self.reference_board = [list(p) for p in self.board]  # 基準の映像を今のにするので、まな板も今の位置に
             self._remember_reference(frame)
         self.save()
 
     def save(self):
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"orientation": self.orientation, "corners": self.reference_corners, "anchor": self.anchor}
+        data = {"orientation": self.orientation, "corners": self.reference_corners, "anchor": self.anchor,
+                "board": self.reference_board}
         self.config_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def load(self):
@@ -247,6 +283,7 @@ class StoveMapping:
             data = json.loads(self.config_path.read_text(encoding="utf-8"))
             self.orientation = data.get("orientation", 0)
             self.reference_corners = self.corners = data.get("corners")
+            self.reference_board = self.board = data.get("board")
             self.anchor = data.get("anchor")
         if self.reference_path.exists() and self.reference_corners is not None:
             self.alignment.set_reference(cv2.imread(str(self.reference_path)))
@@ -258,21 +295,27 @@ def load_real_stove_mm():
     本物のコンロの 4 すみ（台の上の mm。左手前・右手前・右奥・左奥）を、センターの位置合わせ（calib_cam4.json の k ＝ "pan"）から出す（12-15）。
     センターを合わせ直せば、こちらもいっしょに変わる。読めなければ None
     """
+    return load_real_zone_mm("pan")
+
+
+def load_real_zone_mm(zone):
+    """センターの位置合わせ（calib_cam4.json）の場所 zone（"pan" ＝ コンロ・"board" ＝ まな板）の 4 すみを、
+    台の上の mm（左手前・右手前・右奥・左奥）で返す。読めなければ None"""
     path = ROOT / "camera" / "config" / "calib_cam4.json"
     try:
         from calibration import Calibration
         data = json.loads(path.read_text(encoding="utf-8"))
         calib = Calibration(path, tuple(data.get("frame", [640, 360])))
-        if not calib.has_table or "pan" not in data.get("zones", {}):
+        if not calib.has_table or zone not in data.get("zones", {}):
             return None
-        points = sorted((calib.to_table(p) for p in data["zones"]["pan"]), key=lambda p: p[1])
+        points = sorted((calib.to_table(p) for p in data["zones"][zone]), key=lambda p: p[1])
     except Exception as error:  # noqa: BLE001
-        print("本物のコンロの mm を読めません（センターの位置合わせ）:", error)
+        print(f"{zone} の mm を読めません（センターの位置合わせ）:", error)
         return None
     front = sorted(points[:2], key=lambda p: p[0])
     back = sorted(points[2:], key=lambda p: p[0])
     corners = [front[0], front[1], back[1], back[0]]
-    print("本物のコンロの 4 すみ（mm。センターの位置合わせから）:", [[round(float(c)) for c in p] for p in corners])
+    print(f"本物の {zone} の 4 すみ（mm。センターの位置合わせから）:", [[round(float(c)) for c in p] for p in corners])
     return [[float(c) for c in p] for p in corners]
 
 
@@ -400,6 +443,8 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
     view = frame.copy()
     corners = mapping.corner_pixels()
     cv2.polylines(view, [np.int32(corners)], True, (0, 200, 255), 2)
+    if mapping.board is not None:
+        cv2.polylines(view, [np.int32(mapping.board)], True, (90, 220, 90), 2)  # まな板の 4 すみ（12-21）
     PanFinder.draw(view, pan, color=(100, 235, 105) if pan_mode == "YOLO" else (0, 140, 255))
     cv2.circle(view, corners[0], 14, (0, 0, 255), 3)  # 左手前の角
     # Unity へ送らない物（包丁・コンロのあたりの外の野菜）も、見つけた物は細い枠で出す（12-15）
@@ -423,9 +468,11 @@ def draw(frame, detections, items, mapping, sender, clicks, clicking, fps, pan=N
         cv2.circle(view, tuple(point), 8, (255, 0, 255), -1)
     view = cv2.resize(view, None, fx=DISPLAY_SCALE, fy=DISPLAY_SCALE, interpolation=cv2.INTER_AREA)
     if clicking:
-        guide = f"クリック：コンロの天板の「{CORNER_NAMES[len(clicks)]}」（左右・手前は台の前に立つ人から見た向き）"
+        target = "まな板" if clicking == "board" else "コンロの天板"
+        guide = f"クリック：{target}の「{CORNER_NAMES[len(clicks)]}」（左右・手前は台の前に立つ人から見た向き）"
     else:
-        guide = "o: 回す  m: 裏返す  p: 今の野菜の所をフライパンの真ん中に  c: 4 隅をクリック  r: 映像全体  q: 終わる"
+        board_key = "  v: まな板の 4 隅" if mapping.board_mm is not None else ""
+        guide = f"o: 回す  m: 裏返す  p: 今の野菜の所をフライパンの真ん中に  c: 4 隅をクリック{board_key}  r: 映像全体  q: 終わる"
     lines = [
         f"見えている野菜: {len(items)} 個   フライパン ({pan_mode}): {'見えている' if pan else '見えない'}   1 秒に {fps:.0f} 回   Unity へ: {'つながっている' if sender.connected else 'サーバーを待っています'}",
         follow_status(mapping),
@@ -512,13 +559,18 @@ def main():
         if hwnd:
             user.ShowWindow(hwnd, 9)
     clicks = []
-    clicking = {"on": False}  # c を押して、4 隅をクリックしている途中か
+    # c（コンロ）・v（まな板）を押して、4 隅をクリックしている途中か
+    clicking = {"on": False, "what": "stove"}
 
     def on_mouse(event, x, y, flags, _):
         if event == cv2.EVENT_LBUTTONDOWN and clicking["on"]:
             clicks.append([int(x / DISPLAY_SCALE), int(y / DISPLAY_SCALE)])  # 窓は縮めて出しているので、元の大きさに直す
             if len(clicks) == 4:
-                mapping.set_corners([list(c) for c in clicks], latest["frame"])  # 今の映像も覚える（カメラのずれを合わせる用）
+                points = [list(c) for c in clicks]
+                if clicking["what"] == "board":
+                    mapping.set_board(points, latest["frame"])
+                else:
+                    mapping.set_corners(points, latest["frame"])  # 今の映像も覚える（カメラのずれを合わせる用）
                 clicks.clear()
                 clicking["on"] = False
 
@@ -613,7 +665,8 @@ def main():
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)
         last_time = now
-        view = draw(frame, detections, items, mapping, sender, clicks, clicking["on"], fps, pan, seen, pan_mode)
+        view = draw(frame, detections, items, mapping, sender, clicks, clicking["what"] if clicking["on"] else None,
+                    fps, pan, seen, pan_mode)
         cv2.imshow(window, view)
         if not args.pan_sync and time.time() - last_snapshot > 1.0:
             SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -630,7 +683,10 @@ def main():
             mapping.mirror()
         if key == ord("c"):
             clicks.clear()
-            clicking["on"] = True
+            clicking.update(on=True, what="stove")
+        if key == ord("v") and mapping.board_mm is not None and mapping.corners is not None:
+            clicks.clear()
+            clicking.update(on=True, what="board")  # まな板の 4 すみ（コンロから遠い所も正確にする。12-21）
         if key == ord("r"):
             mapping.set_corners(None)
         if key == ord("p") and detections and not args.shared_ids:
