@@ -3,6 +3,31 @@
 Web カメラの映像から野菜・包丁・手を認識し、まな板座標に変換して「位置」「切った」「入れた」を JSON で送る。
 要件定義書の 5.6〜5.8 と 6.3 に対応する。
 
+## センターとコンロで野菜の ID を共有する（実機調整用）
+
+[設計方針](../docs/2026-12-21_カメラ認識の設計方針.md)の追跡と投票を試す。Unity はこの変更を含む版を使う。従来の起動方法も残してある。
+
+1. 先に別のターミナルで `cd server`、`go run . --no-ble` を実行する。M5 も使うときは `go run .`。仮サーバーと同時には起動しない。
+2. プロジェクト直下から下のどちらかを実行する。番号は実機に合わせる。センターとコンロは同じ PC で実行する。
+3. センターの C で台、コンロの C で天板の四隅を、どちらも左手前 → 右手前 → 右奥 → 左奥の順で指定する。センターから台全体が見えなければ T で基準を変更する。コンロの設定は `camera/captures/stove_cam<番号>.json`。位置合わせ前は仮の座標になる。
+4. Unity で再生し、まな板のナスをコンロへ移す。重複範囲で 2 個に増えず、同じ番号で移るかを確認する。次に同じ種類を 2 個置き、片方を手で隠して試す。
+
+```powershell
+# Windows
+.\tools\start_cameras.ps1 -SharedIds -Door none -Center 3 -Veg 2
+```
+
+```sh
+# macOS
+bash tools/start_cameras.sh --shared-ids --door none --center 3 --veg 2
+```
+
+個別起動は `camera/main.py` と `camera/veg_watch.py` の**両方**に `--shared-ids --server ws://127.0.0.1:9000/camera` を付ける。コンロ側は自動的に `--pan-sync` も有効になる。
+
+- カメラの枠の # はカメラ内 ID。`server/logs/*.jsonl` で `dir=in` の `observations` と `dir=out` の `items`（`zone=table`）を比べる。後者の `trackId` が共通 ID。x, y は台の左手前から右・奥への mm。
+- 位置がずれる場合は、まず同じ静止物の座標と `camera/config/table_layout.json` を確認する。2 台の取得時刻 `capturedAt` の差と位置の差を見てから、[server/config.toml](../server/config.toml) の `[tracking]` を変更して Go を再起動する。初期値は仮。照合距離を広げすぎると隣の野菜と混ざり、保持時間を延ばすと残像が長くなる。
+- 共通 ID の対象は野菜。コンロはパンの位置と内外判定も送る。包丁・扉・真横カメラの担当は従来どおり。共通 ID モードでは台全体を個体ごとに描画し、従来のまな板の単体表示とメッシュ切断演出は使わない。従来の演出確認時は両方の `--shared-ids` を外す。長い遮蔽や画面外への移動後は別の ID になることがある。
+
 ## 動かす
 
 ```sh

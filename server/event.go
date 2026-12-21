@@ -213,7 +213,7 @@ type SeenItem struct {
 	X    float64  `json:"x"`
 	Y    float64  `json:"y"`
 	Rot  *float64 `json:"rot,omitempty"`
-	// コンロカメラの個体番号。0 は従来の番号なし。InPan は同じ一覧の pan が基準。
+	// コンロカメラの個体番号。table 出力では共通番号で X,Y は台の mm。0 は従来の番号なし。InPan は同じ一覧の pan が基準。
 	TrackID uint32 `json:"trackId,omitempty"`
 	InPan   bool   `json:"inPan,omitempty"`
 }
@@ -287,6 +287,8 @@ func cameraEvent(kind string, f fields) (CameraEvent, error) {
 		var e Swing
 		e.Item, err = need[string](f, "item")
 		return e, err
+	case "observations":
+		return parseFrame(f)
 	case "items":
 		var e Items
 		if e.Zone, err = need[string](f, "zone"); err != nil {

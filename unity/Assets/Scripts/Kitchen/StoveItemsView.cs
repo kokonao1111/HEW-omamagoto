@@ -24,6 +24,7 @@ namespace Omamagoto.Kitchen
     public class StoveItemsView : MonoBehaviour
     {
         const string Zone = "stove";
+        public const string SharedZone = "table"; // 台の左手前が原点、単位は mm
         const string MicrowaveFrontZone = "microwave_front";
 
         /// <summary>物の名前（items の item）と、出す 3D モデル</summary>
@@ -185,14 +186,24 @@ namespace Omamagoto.Kitchen
             }
         }
 
+        static Vector2 StoveUV(SeenItem item, bool shared)
+        {
+            if (!shared) return KitchenLayout.ClampToTable(item.X, item.Y);
+            return KitchenLayout.ClampToTable((item.X - KitchenLayout.StoveX) / KitchenLayout.StoveWidth,
+                item.Y / (KitchenLayout.StoveY + KitchenLayout.StoveDepth));
+        }
+
         void HandleItems(ScreenEvent e)
         {
-            if (e.Zone != Zone && e.Zone != MicrowaveFrontZone) return;
+            // table はまな板からコンロまでの 1 枚の一覧。従来のコンロと同じ表示枠を使う。
+            bool shared = e.Zone == SharedZone;
+            string zone = shared ? Zone : e.Zone;
+            if (zone != Zone && zone != MicrowaveFrontZone) return;
 
             // 本物のフライパンがあるか（コンロのカメラだけが決める。マウスのテストでは、いつもある）。
             // 置く高さ（フライパンの底か五徳の上か）が変わるので、位置を計算する前に決める
             SeenItem realPan = null;
-            if (e.Zone == Zone && e.Device == CameraDevice)
+            if (zone == Zone && e.Device == CameraDevice)
             {
                 cameraStoveAt = Time.time;
                 foreach (var item in e.Items ?? new SeenItem[0])
@@ -203,7 +214,7 @@ namespace Omamagoto.Kitchen
                 }
             }
             UpdatePanPresence();
-            if (realPan != null) FollowRealPan(realPan);
+            if (realPan != null) FollowRealPan(StoveUV(realPan, shared));
 
             bool cameraEvent = e.Device == CameraDevice;
             var items = new List<SeenPlace>();
@@ -211,22 +222,24 @@ namespace Omamagoto.Kitchen
             {
                 if (string.IsNullOrEmpty(item.Item) || item.Item == PanItem) continue;
                 Vector3 world;
-                if (e.Zone == MicrowaveFrontZone)
+                if (zone == MicrowaveFrontZone)
                 {
                     world = KitchenLayout.MicrowaveFrontToWorld(item.X, item.Y);
                 }
                 else
                 {
                     // コンロの範囲の外（台の上のほかの所）も受けつける（12-07。前はコンロの範囲に押しこめていた）
-                    Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
+                    Vector2 uv = StoveUV(item, shared);
                     world = KitchenLayout.StoveAreaToWorld(uv.x, uv.y);
                 }
                 // パンと野菜を同じ撮影フレームで引き算する。移動中の表示位置で判定すると中身が遅れる。
                 Vector3? offset = null;
                 if (realPan != null && item.InPan)
                 {
-                    offset = KitchenLayout.ToWorld((item.X - realPan.X) * KitchenLayout.StoveWidth,
-                        (item.Y - realPan.Y) * (KitchenLayout.StoveY + KitchenLayout.StoveDepth), 0);
+                    offset = shared
+                        ? KitchenLayout.ToWorld(item.X - realPan.X, item.Y - realPan.Y, 0)
+                        : KitchenLayout.ToWorld((item.X - realPan.X) * KitchenLayout.StoveWidth,
+                            (item.Y - realPan.Y) * (KitchenLayout.StoveY + KitchenLayout.StoveDepth), 0);
                 }
                 // 向き：カメラの角度は左回り、Unity の Y 回転は右回り（BoardVegetableView と同じ。0 で長い物の頭（にんじんの葉っぱ）が +x）
                 items.Add(new SeenPlace
@@ -235,12 +248,12 @@ namespace Omamagoto.Kitchen
                     Position = world,
                     Yaw = item.Rotation.HasValue ? -item.Rotation.Value : (float?)null,
                     FromCamera = cameraEvent,
-                    TrackId = cameraEvent && e.Zone == Zone ? item.TrackId : 0,
+                    TrackId = cameraEvent && zone == Zone ? item.TrackId : 0,
                     PanOffset = offset,
                 });
             }
-            zoneItems[e.Zone] = items;
-            zoneTimes[e.Zone] = Time.time;
+            zoneItems[zone] = items;
+            zoneTimes[zone] = Time.time;
             PlaceAll();
         }
 
@@ -408,9 +421,8 @@ namespace Omamagoto.Kitchen
         /// フライパンは色と形でさがしているので、ときどきほかの黒い所とまちがえる（コンロの右はし など）。
         /// 今の場所から 4 cm より遠い所は、同じあたりに 3 回続けて見えたときだけ使う（まちがいは、たいてい 1 回ずつちがう所に出る）
         /// </summary>
-        void FollowRealPan(SeenItem item)
+        void FollowRealPan(Vector2 uv)
         {
-            Vector2 uv = KitchenLayout.ClampToTable(item.X, item.Y);
             Vector3 seen = KitchenLayout.ToWorld(KitchenLayout.StoveX + uv.x * KitchenLayout.StoveWidth,
                 uv.y * (KitchenLayout.StoveY + KitchenLayout.StoveDepth), 0);
             if (panSeen.HasValue && FlatDistance(seen, panSeen.Value) > PanJumpMeters)

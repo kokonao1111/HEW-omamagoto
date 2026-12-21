@@ -32,6 +32,7 @@ func parseRole(s string) (Role, error) {
 }
 
 type Config struct {
+	Tracking TrackingConfig
 	// MAC アドレス → 役割。読み込むときに大文字にそろえる
 	Roles  map[string]Role
 	Season SeasonConfig
@@ -67,14 +68,16 @@ func LoadConfig(path string) (Config, error) {
 
 func ParseConfig(text string) (Config, error) {
 	var raw struct {
-		Roles  map[string]string `toml:"roles"`
-		Season struct {
+		Tracking TrackingConfig    `toml:"tracking"`
+		Roles    map[string]string `toml:"roles"`
+		Season   struct {
 			GramsPerShake map[string]float64 `toml:"grams_per_shake"`
 		} `toml:"season"`
 		WS struct {
 			Listen *string `toml:"listen"`
 		} `toml:"ws"`
 	}
+	raw.Tracking = defaultTracking
 	md, err := toml.Decode(text, &raw)
 	if err != nil {
 		return Config{}, err
@@ -83,10 +86,14 @@ func ParseConfig(text string) (Config, error) {
 		return Config{}, errors.New("[roles] が無い")
 	}
 
+	if !raw.Tracking.valid() {
+		return Config{}, errors.New("[tracking] の時間、距離、重みが範囲外です")
+	}
 	c := Config{
-		Roles:  map[string]Role{},
-		Season: SeasonConfig{GramsPerShake: map[Role]float64{}},
-		WS:     WSConfig{Listen: defaultListen},
+		Tracking: raw.Tracking,
+		Roles:    map[string]Role{},
+		Season:   SeasonConfig{GramsPerShake: map[Role]float64{}},
+		WS:       WSConfig{Listen: defaultListen},
 	}
 	for mac, name := range raw.Roles {
 		role, err := parseRole(name)

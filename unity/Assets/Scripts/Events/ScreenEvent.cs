@@ -121,10 +121,10 @@ namespace Omamagoto.Events
         /// <summary>何の物か。"pepper" "broccoli" など</summary>
         [JsonProperty("item")] public string Item;
 
-        /// <summary>位置 x（zone の範囲で 0〜1。右へ）</summary>
+        /// <summary>位置 x（table は台の左端から mm、他は zone の範囲で 0〜1。右へ）</summary>
         [JsonProperty("x")] public float X;
 
-        /// <summary>位置 y（zone の範囲で 0〜1。奥へ）</summary>
+        /// <summary>位置 y（table は台の手前から mm、他は zone の範囲で 0〜1。奥へ）</summary>
         [JsonProperty("y")] public float Y;
 
         /// <summary>上から見た向き（度。台の x 右 → y 奥 への左回り。position の rot と同じ）。わかる物（にんじん など）だけ。無ければ null（2026-12-15）</summary>

@@ -45,7 +45,8 @@ import util  # noqa: E402
 from onnx_detect import OnnxDetector  # noqa: E402
 from pan_detect import PanFinder  # noqa: E402
 from pan_yolo import YoloPanFinder, resolve_pan_model  # noqa: E402
-from pan_sync import PanTracker  # noqa: E402
+from pan_sync import (PanTracker, best_per_kind, observation_frame, STOVE_X_MM,  # noqa: E402
+                      STOVE_Y, STOVE_WIDTH, STOVE_DEPTH, TABLE_MM)
 from pair_pan import supplement  # noqa: E402
 from camera_source import open_or_exit  # noqa: E402
 from color_check import Steady, keep_right_colors  # noqa: E402
@@ -60,15 +61,12 @@ RAW_SNAPSHOT_PATH = ROOT / "camera" / "captures" / "veg_raw.jpg"  # 同じとき
 CORNER_NAMES = ["左手前", "右手前", "右奥", "左奥"]
 # Unity のコンロ（KitchenLayout と同じ数字。2026-11-24 に実物の台に合わせた：1 口、台の手前から 20 mm の所から奥行き 300 mm。
 # 12-15：Unity を本物の場所（手前から 8 mm・奥行き 240 mm）に直したのに、ここが前のままで、前後の動きが 2 割小さく出ていたので合わせた）
-STOVE_Y, STOVE_DEPTH = 8, 240
 # Unity のフライパンの真ん中（コンロのあたりの位置。1 口なので左右の真ん中、奥行きの真ん中。StoveAreaToWorld と同じ決め方）
 PAN_CENTER = (0.5, (STOVE_Y + STOVE_DEPTH / 2) / (STOVE_Y + STOVE_DEPTH))
 # Unity のコンロの横幅とフライパンの半径（mm。KitchenLayout.StoveWidth・PanRadius と同じ）
-STOVE_WIDTH, PAN_RADIUS = 230, 90
-STOVE_X_MM = 660        # コンロの左はし（台の左はしから mm。table_layout.json・KitchenLayout と同じ。12-15）
-TABLE_MM = (900, 340)   # 台の横幅・奥行き（mm）
+PAN_RADIUS = 90
 CARROT_FORGET_SECONDS = 1.0  # にんじんがこれだけ見えなければ、ならした向きを忘れる（12-15）
-STOVE_TOP_MM = (230, 240)  # 4 すみでかこんだコンロの天板の 横・奥行き（mm。table_layout.json のコンロ。向きの角度を出すのに使う。12-15）
+STOVE_TOP_MM = (STOVE_WIDTH, STOVE_DEPTH)  # 4 すみでかこんだコンロの天板の 横・奥行き（mm。table_layout.json のコンロ。向きの角度を出すのに使う。12-15）
 # コンロのカメラが受け持つ範囲（Unity のコンロのあたりの u・v。コンロの前の台もふくむ）。
 # u が -0.15 より小さい（コンロの左はしから 35 mm より左＝まな板のほう）物は、センターのカメラの受け持ち
 STOVE_AREA_U = (-0.15, 1.15)
@@ -283,27 +281,6 @@ def bend(value, source, target):
     return target + (value - source) / (1 - source) * (1 - target)
 
 
-def best_per_kind(detections, per_kind, *, multi=False):
-    """野菜の種類ごとに、いちばん自信のある物から per_kind 個だけ残す。
-    同じ所が 2 つの種類に見えたとき（ピーマンの上にブロッコリーの枠が重なる など）は、自信の高いほうだけ残す"""
-    kept = []
-    for d in sorted(detections, key=lambda d: d.conf, reverse=True):
-        same_kind = sum(1 for k in kept if k.cls == d.cls)
-        # 重なっていても中心の離れた野菜は別の物。ほぼ同じ枠の二重検出だけを捨てる。
-        if (per_kind and same_kind >= per_kind) or any(overlap(d, k) > (0.85 if multi else 0.5) for k in kept):
-            continue
-        kept.append(d)
-    return kept
-
-
-def overlap(a, b):
-    """2 つの枠が、小さいほうの何割くらい重なっているか（0〜1）"""
-    width = max(0.0, min(a.x2, b.x2) - max(a.x1, b.x1))
-    height = max(0.0, min(a.y2, b.y2) - max(a.y1, b.y1))
-    smaller = min((a.x2 - a.x1) * (a.y2 - a.y1), (b.x2 - b.x1) * (b.y2 - b.y1))
-    return width * height / smaller if smaller > 0 else 0.0
-
-
 # ======================== 送る ========================
 class CameraSender:
     """ws://localhost:9000/camera につないで、イベントを送る。切れたらつなぎ直す。別のスレッドで動く"""
@@ -367,12 +344,13 @@ class FrameGrabber:
                 time.sleep(0.005)
                 continue
             with self.lock:
+                self.captured_at = time.time_ns() // 1_000_000
                 self.frame = frame
                 self.number += 1
             self.new_frame.set()
 
     def next(self, last_number):
-        """last_number より新しい映像が来るまで待って、(映像, 何枚目か) を返す"""
+        """last_number より新しい映像が来るまで待って、(映像, 何枚目か, 取得時刻ms) を返す"""
         deadline = time.monotonic() + 5
         while True:
             if time.monotonic() > deadline or not self.worker.is_alive():
@@ -380,7 +358,7 @@ class FrameGrabber:
                 raise SystemExit("カメラから映像が届きません。接続と使用中のアプリを確認してください。")
             with self.lock:
                 if self.number != last_number and self.frame is not None:
-                    return self.frame, self.number
+                    return self.frame, self.number, self.captured_at
                 self.new_frame.clear()
             self.new_frame.wait(0.1)
 
@@ -464,6 +442,7 @@ def main():
     ap.add_argument("--no-pan-anchor", action="store_true", help="（前の指定。今はこれがふつう）")
     ap.add_argument("--model", default=str(KITCHEN_MODEL if KITCHEN_MODEL.exists() else ROOT / "models" / "test_green.onnx"))
     ap.add_argument("--conf", type=float, default=0.4)
+    ap.add_argument("--shared-ids", action="store_true", help="Go サーバーでセンターと野菜の ID を共有する（--pan-sync を含む）")
     ap.add_argument("--pan-sync", action="store_true", help="フライパンと複数の野菜を同時に追う。初回は映像全体、画像の自動保存なし")
     ap.add_argument("--pan-model", help="本体専用ONNXのパス。--pan-sync は最新の pan_日時.onnx を自動選択。opencv で従来方式")
     ap.add_argument("--pan-conf", type=float, default=0.4, help="フライパン専用YOLOの信頼度の下限")
@@ -473,6 +452,8 @@ def main():
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args()
+    if args.shared_ids:
+        args.pan_sync = True
     if not 0 < args.pan_conf <= 1:
         ap.error("--pan-conf は 0 より大きく 1 以下")
     if args.per_kind is None:
@@ -506,7 +487,11 @@ def main():
         config = args.calib or SNAPSHOT_PATH.parent / f"stove_cam{source_name(args.camera)}.json"
     mapping = StoveMapping((int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width,
                             int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height), config)
-    tracker = PanTracker() if args.pan_sync else None
+    if args.shared_ids:
+        mapping.anchor = None  # 共通座標に固定中心への補正は使わない
+        if mapping.corners is None:
+            print("共通 ID: コンロの位置合わせが未設定です。C で天板の 4 隅を指定してください。")
+    tracker = PanTracker(shared=args.shared_ids) if args.pan_sync else None
     pair_mode = tracker is not None and set(detector.names.values()) == {"eggplant", "onion"}
     carrot_steady = SteadyAngle()  # にんじんの向きをならす（センターと同じ。12-15）
     carrot_seen_at = 0.0
@@ -543,7 +528,7 @@ def main():
     fps, last_time = 0.0, time.time()
 
     while True:
-        frame, frame_number = grabber.next(frame_number)  # 新しい映像が来るまで待つ（読み込みは別のスレッド）
+        frame, frame_number, captured_at = grabber.next(frame_number)  # 新しい映像が来るまで待つ（読み込みは別のスレッド）
         latest["frame"] = frame
         # 起動したとき（カメラが落ち着いてから）と、そのあと 2 秒ごとに、カメラのずれを合わせて 4 隅をずらす（別のスレッドで）
         if frame_number >= 15 and time.time() - last_follow > FOLLOW_SECONDS:
@@ -569,7 +554,7 @@ def main():
                 detections = best_per_kind(supplement(frame, pan, detections, include_outside=True),
                                            args.per_kind, multi=True)
                 seen = detections  # 補正前のフライパン大の野菜枠は重ね描きしない
-            detections, items, sent = tracker.update(frame, detections, pan, mapping, pan_offset_uv, time.monotonic())
+            detections, items, sent = tracker.update(frame, detections, pan, mapping, pan_offset_uv, captured_at / 1000)
         else:
             items = []
             kept = []
@@ -614,7 +599,11 @@ def main():
                 px, py = STOVE_X_MM + pu * STOVE_WIDTH, pv * (STOVE_Y + STOVE_DEPTH)
                 if 0 <= px <= TABLE_MM[0] and 0 <= py <= TABLE_MM[1]:
                     sent.append({"item": "pan", "x": round(pu, 3), "y": round(pv, 3)})
-        sender.send({"event": "items", "zone": "stove", "items": sent})  # 見つけるたびに送る
+        if args.shared_ids:
+            # labels と同じく今回見えた物だけ送る。見失い中の保持は Go が行う。
+            sender.send(observation_frame("stove", captured_at, mapping, detections, items, pan))
+        else:
+            sender.send({"event": "items", "zone": "stove", "items": sent})
 
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - last_time, 1e-3)
@@ -639,7 +628,7 @@ def main():
             clicking["on"] = True
         if key == ord("r"):
             mapping.set_corners(None)
-        if key == ord("p") and detections:
+        if key == ord("p") and detections and not args.shared_ids:
             # 今見えている野菜の真ん中を、Unity のフライパンの真ん中にする
             raw = [mapping.to_stove_raw(d.center) for d in detections]
             mapping.set_anchor(np.mean(raw, axis=0))

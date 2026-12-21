@@ -143,6 +143,32 @@ namespace Omamagoto.Tests
         }
 
         [UnityTest]
+        public IEnumerator SharedIdMovesFromBoardToPanWithoutDuplicating()
+        {
+            var camera = new LocalEventSender("server", routerObject.GetComponent<EventRouter>());
+            var a = new SeenItem { Item = "eggplant", TrackId = 7, X = 440, Y = 120 };
+            var b = new SeenItem { Item = "eggplant", TrackId = 9, X = 550, Y = 120 };
+            camera.Items("table", a, b);
+            yield return null;
+            Assert.AreEqual(2, view.VisibleCount);
+            var first = view.Visible("eggplant")[0];
+            Assert.AreEqual(0.44f, first.position.x, 0.002f);
+            a.X = 775;
+            a.InPan = true;
+            camera.Items("table", b, a, new SeenItem { Item = "pan", X = 775, Y = 128 });
+            yield return null;
+            Assert.AreEqual(2, view.VisibleCount);
+            camera.Items("table", a);
+            yield return null;
+            Assert.AreEqual(1, view.VisibleCount);
+            Assert.AreSame(first, view.Visible("eggplant")[0]);
+            Assert.AreEqual(0.775f, first.position.x, 0.002f);
+            camera.Items("table");
+            yield return null;
+            Assert.AreEqual(0, view.VisibleCount);
+        }
+
+        [UnityTest]
         public IEnumerator TrackedVegetablesFollowMovingPanAndKeepIdentity()
         {
             // 中心間隔 46 mm に収まる大きさにして、接触補正を受けないときの追従を測る。

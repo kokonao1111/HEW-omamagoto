@@ -120,7 +120,7 @@ namespace Omamagoto.Testing
         /// </summary>
         void HandleItemsFromOthers(ScreenEvent e)
         {
-            if (!testing || e.Zone != "stove" || e.Device == "mouse") return;
+            if (!testing || (e.Zone != "stove" && e.Zone != StoveItemsView.SharedZone) || e.Device == "mouse") return;
             testing = false;
             dragging = -1;
             items.Clear();

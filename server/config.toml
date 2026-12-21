@@ -14,3 +14,13 @@ grams_per_shake = { salt = 0.5, pepper = 0.2 }
 # 画面（Unity・three.js の試作）とカメラ（Python）がつなぎに来る所
 # 0.0.0.0:9000 なら別の PC からもつなげる（Unity を別の PC で作っている間）。この PC の中だけなら 127.0.0.1:9000
 listen = "0.0.0.0:9000"
+
+# センターとコンロの --shared-ids 用。変更したら Go サーバーを再起動する。
+[tracking]
+sync_ms = 100          # 別視点を照合する撮影時刻差
+hold_ms = 320          # 見失った個体を残す時間（sync_ms 以上）
+vote_ms = 450          # 種類の投票に使う時間
+match_mm = 38          # 予測位置からの最大距離
+stove_x_mm = 660       # コンロを優先し始める位置（台の左から）
+preferred_weight = 1.6 # 担当側の票の倍率
+occluded_weight = 0.35 # 手と重なったときの倍率
