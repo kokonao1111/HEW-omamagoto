@@ -20,6 +20,10 @@
 
 static constexpr uint32_t BATTERY_INTERVAL_MS = 30000;
 static constexpr uint32_t SCREEN_INTERVAL_MS = 100;
+// つまみ：段階が変わったときだけでなく、回しているあいだも角度を送る（Unity のつまみを本物と同じに回す。2026-12-21）。
+// これだけ角度が変わったら、これより短い間隔では送らない
+static constexpr float KNOB_SEND_STEP_DEG = 3.0f;
+static constexpr uint32_t KNOB_SEND_INTERVAL_MS = 40;
 
 static char device_id[18];  // "AA:BB:CC:DD:EE:FF"
 static uint32_t seq = 0;
@@ -280,7 +284,14 @@ void loop() {
       if (raw_mode) {
         Serial.printf("raw,%lu,%.3f,%.3f,%.3f,%.1f\n", (unsigned long)now, a.x, a.y, a.z, shake.tilt());
       }
-      if (knob.update(a.x, a.y, a.z)) {
+      static float sent_knob_angle = 0;
+      static uint32_t sent_knob_ms = 0;
+      bool level_changed = knob.update(a.x, a.y, a.z);
+      bool turned = knob.valid() && fabsf(knob.angle() - sent_knob_angle) >= KNOB_SEND_STEP_DEG &&
+                    now - sent_knob_ms >= KNOB_SEND_INTERVAL_MS;
+      if (level_changed || turned) {
+        sent_knob_angle = knob.angle();
+        sent_knob_ms = now;
         JsonDocument doc;
         doc["event"] = "knob";
         doc["level"] = knob.level();

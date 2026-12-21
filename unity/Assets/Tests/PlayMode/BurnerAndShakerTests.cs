@@ -94,12 +94,12 @@ namespace Omamagoto.Tests
         public IEnumerator つまみが火の強さの所まで回り_消すと戻る()
         {
             yield return null;
-            // 「消」は真上（12-21 から。前は 3 時）。右回りに回すほど強い（弱 15・中 90・強 180 度）
+            // 「消」は真上（12-21 から。前は 3 時）。右回りに回すほど強い（弱 15・中 180・強 270 度。12-21 から）
             float off = GasBurnerShape.KnobOffDegrees, turn = GasBurnerShape.KnobTurnSign;
             Assert.AreEqual(0, Mathf.DeltaAngle(knob.localEulerAngles.z, off), 0.5f, "はじめからつまみが回っている（「消」の向きでない）");
 
-            sender.Fire(3); // 強：「消」から右回りに 180 度
-            yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 180)) < 1, 2, "強の所まで回らない");
+            sender.Fire(3); // 強：「消」から右回りに 270 度
+            yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 270)) < 1, 2, "強の所まで回らない");
 
             sender.Fire(1); // 弱：戻して、「消」から右回りに 15 度
             yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 15)) < 1, 2, "弱の所まで回らない");
@@ -113,14 +113,14 @@ namespace Omamagoto.Tests
         {
             yield return null;
             float off = GasBurnerShape.KnobOffDegrees, turn = GasBurnerShape.KnobTurnSign;
-            sender.FireAngle(50); // 弱と中のあいだ
-            yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 50)) < 1, 2, "50 度まで回らない");
-            yield return Wait.Until(() => Mathf.Abs(burner.Flame - GasBurnerShape.FlameAtAngle(50)) < 0.05f, 2, "炎が 50 度の大きさにならない");
+            sender.FireAngle(80); // 弱（15 度）と中（180 度）のあいだ
+            yield return Wait.Until(() => Mathf.Abs(Mathf.DeltaAngle(knob.localEulerAngles.z, off + turn * 80)) < 1, 2, "80 度まで回らない");
+            yield return Wait.Until(() => Mathf.Abs(burner.Flame - GasBurnerShape.FlameAtAngle(80)) < 0.05f, 2, "炎が 80 度の大きさにならない");
             Assert.AreEqual(1, burner.Level);
             Assert.Greater(burner.Flame, 1.2f, "弱（1）より少し強くなっていない");
 
-            sender.FireAngle(100);
-            yield return Wait.Until(() => Mathf.Abs(burner.Flame - GasBurnerShape.FlameAtAngle(100)) < 0.05f, 2, "炎が 100 度の大きさにならない");
+            sender.FireAngle(200); // 中（180 度）と強（270 度）のあいだ
+            yield return Wait.Until(() => Mathf.Abs(burner.Flame - GasBurnerShape.FlameAtAngle(200)) < 0.05f, 2, "炎が 200 度の大きさにならない");
             Assert.AreEqual(2, burner.Level);
 
             sender.FireAngle(10); // 15 度より手前：消える
