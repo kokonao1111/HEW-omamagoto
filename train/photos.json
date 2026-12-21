@@ -13,6 +13,7 @@
     {"id": "lettuce", "name": "レタス"},
     {"id": "pepper", "name": "ピーマン"},
     {"id": "chili", "name": "唐辛子"},
-    {"id": "eggplant", "name": "なす"}
+    {"id": "eggplant", "name": "なす"},
+    {"id": "onion", "name": "玉ねぎ"}
   ]
 }

@@ -107,7 +107,8 @@ def pan_offset_uv(point, pan, mapping):
     return float(ox / STOVE_WIDTH), float(oy / (STOVE_Y + STOVE_DEPTH))
 
 
-COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255), "lettuce": (120, 255, 160)}
+COLORS = {"pepper": (40, 160, 40), "broccoli": (90, 230, 120), "carrot": (40, 140, 255), "lettuce": (120, 255, 160),
+          "eggplant": (160, 50, 130), "onion": (170, 220, 240)}
 KITCHEN_MODEL = ROOT / "models" / "kitchen.onnx"  # 包丁と野菜を 1 つで見るモデル（2026-12-01）。あればこれを使う
 NOT_ITEMS = {"pan", "knife", "包丁", "野菜"}  # 野菜でないクラス（items に入れない）
 DISPLAY_SCALE = 0.6

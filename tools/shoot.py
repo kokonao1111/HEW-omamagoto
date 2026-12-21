@@ -86,9 +86,12 @@ def find_box(mode, frame, cls, bg):
         box = al.saturation_box(frame)
         return box, (None if box else "枠が付かない（白い紙の上に置く・近づく）")
     if cls in al.CLASS_COLORS:  # 台：色の決まっているおもちゃは色で（手や影が枠に入らない）
-        result, box = al.color_box(frame, cls)
+        result, boxes = al.color_box(frame, cls)
+        # color_box は 12-08 から枠のリストを返す（切ったかけらごと）。写真の枠のファイルは 1 つだけなので、1 つのときだけ使う（12-21）
+        if result == "ok" and len(boxes) == 1:
+            return boxes[0], None
         if result == "ok":
-            return box, None
+            return None, "かけらが 2 つ以上写っている（1 つだけ置く）"
         if result == "mixed":
             return None, "ほかのおもちゃが写っている"
     if bg is None:
